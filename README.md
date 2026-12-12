@@ -292,6 +292,10 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
   请求的对端都变成 `172.17.0.1`，而它自己不写 XFF，于是请求里的 XFF 全是客户端自己编的。
   **要让黑名单在这种部署下真正生效**，得关掉 userland-proxy（`/etc/docker/daemon.json` 里
   `"userland-proxy": false`，重启 docker）或在前置反代上登记它的出口网段。**热改生效，无需重启**。
+  实测（2026-12-12，59 这台）：`ip_blacklist=["172.22.0.1/32"]` 时 `/v1/models` 立刻 403、伪造
+  `X-Forwarded-For: 8.8.8.8` 也绕不过去，`/healthz` 与 `/panel/` 保持豁免——闸本身是对的。
+  但「按某个真实客户端 IP 拉黑」在 userland-proxy 开着的机器上做不到，所以该机**决定先不动 docker**：
+  黑名单目前只能留在「整层拦」这一档，需要按真实 IP 拦时再关 userland-proxy 或加反代。
 - **CORS**：只给「本机页面」回 `Access-Control-*` —— `localhost` / `127.0.0.1` / `::1`，
   以及 `file://` / `app://` / `null`（Electron、文件页）。远端网页拿不到这些头，浏览器就读不到
   响应体。不引入 `Access-Control-Allow-Origin: *`：本网关只有一把管理员密钥，通配等于让任意网页
