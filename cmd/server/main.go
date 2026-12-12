@@ -18,6 +18,7 @@ import (
 
 	"traework2api/internal/alert"
 	"traework2api/internal/auth"
+	"traework2api/internal/balance"
 	"traework2api/internal/billing"
 	"traework2api/internal/keyquota"
 	"traework2api/internal/panel"
@@ -160,6 +161,36 @@ func stateSibling(stateFile, name string) string {
 		return name
 	}
 	return filepath.Join(dir, name)
+}
+
+// runBalanceSampler 周期把「池子当前水位」记进序列。
+//
+// 节拍跟积分刷新一致（cfg.BalanceRefreshInt）：余额只在刷新时才变，采样比刷新更密
+// 只会写出重复点（同一小时本来就只留最后一个）。刷新关着时退回 30 分钟——
+// 签到入账、积分过期这些变化不经过刷新循环，完全不采等于曲线断掉。
+func runBalanceSampler(ctx context.Context, st *balance.Store, p *pool.Pool, interval time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Minute
+	}
+	sample := func() {
+		for realm, pt := range balance.Aggregate(p.List()) {
+			if err := st.Sample(realm, pt); err != nil {
+				log.Printf("[balance] 采样落盘失败：%v", err)
+			}
+		}
+	}
+	// 启动先记一个点：进程重启很频繁，缺了启动点当天的曲线会空着半天。
+	sample()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			sample()
+		}
+	}
 }
 
 func main() {
@@ -347,6 +378,12 @@ func main() {
 		}
 	}
 
+	// 余额/积分趋势（2026-12-12，借鉴 workbuddy 的 balance）：每轮积分刷新后
+	// 记一个「水位」点，按小时折叠落盘 data/balances.json。只读池子状态，不再打上游。
+	balStore := balance.New(filepath.Join(filepath.Dir(cfg.StateFile), "balances.json"))
+	if err := balStore.Load(); err != nil {
+		log.Printf("[balance] balances.json 读取失败，按空库重建：%v", err)
+	}
 	var pn *panel.Panel // 先声明：SaveConfig 闭包里要调 pn.ApplyAPIKey，赋值在这之后
 	pn = panel.New(panel.Config{
 		Pool:       p,
@@ -460,6 +497,8 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 余额趋势采样：与积分刷新同节拍（启动先记一个点）。
+	go runBalanceSampler(ctx, balStore, p, cfg.BalanceRefreshInt)
 	defer stop()
 	go sch.Run(ctx)
 	go alertMon.Run(ctx)

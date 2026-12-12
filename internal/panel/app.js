@@ -175,7 +175,7 @@ function go(v) {
   if (v === 'accounts') loadOverview(true);
   if (v === 'models' && !$('mdBody').children.length) loadModels();
   if (v === 'usage') loadUsage(true);
-  if (v === 'packages') loadPackages();
+  if (v === 'packages') { loadPackages(); loadBalances(); }
   if (v === 'config') loadConfig();
   if (v === 'connect') loadConnect();
   if (v === 'events') loadEvents();
@@ -2528,6 +2528,124 @@ function renderUsageChart(series) {
   $('usChartNote').textContent = (series || []).length
     ? '堆叠柱：输入 + 输出，共 ' + series.length + ' 个时间片' : '';
 }
+
+/* ── 余额趋势（水位序列，双轴折线）──────────────────────────────────
+   数据是**离散采样**（每小时留一个点），两点之间的下降可能发生在任意时刻：
+   所以这里只画点与线，不做插值，也不在图上编「还能撑几天」——那个数要拿最近
+   24h 的 Δ余量算，而且点数不够时外推只会得到荒谬结论。
+   两条线分属两套口径（国内积分 / 国际美元），各用一条轴，绝不共线相加。 */
+let balRange = '30d';
+
+function balChartSVG(series) {
+  const cn = (series || {}).cn || [];
+  const intl = (series || {}).intl || [];
+  const all = cn.concat(intl);
+  if (!all.length) {
+    return '<div class="us-empty">还没有采样点：每轮积分刷新会记一个水位（约 5 分钟一次），等第一次刷新后就有了。</div>';
+  }
+  const W = 760, H = 200, PL = 56, PR = intl.length ? 58 : 14, PT = 14, PB = 26;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  let t0 = Infinity, t1 = -Infinity;
+  for (const p of all) { t0 = Math.min(t0, p.t); t1 = Math.max(t1, p.t); }
+  const span = Math.max(60, t1 - t0); // 只有一个点时给 60 秒跨度，避免除零
+  const x = t => PL + (t - t0) / span * iw;
+
+  const maxC = Math.max(1, ...cn.map(p => Number(p.credits) || 0));
+  const maxU = Math.max(0.0001, ...intl.map(p => Number(p.usd_limit) || Number(p.usd_used) || 0));
+  const yC = v => PT + ih - (Math.min(Number(v) || 0, maxC) / maxC) * ih;
+  const yU = v => PT + ih - (Math.min(Number(v) || 0, maxU) / maxU) * ih;
+
+  const fmt = n => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const day = sec => { const d = new Date(sec * 1000); return (d.getMonth() + 1) + '-' + d.getDate(); };
+  const stamp = sec => {
+    const d = new Date(sec * 1000);
+    const p2 = n => (n < 10 ? '0' : '') + n;
+    return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  };
+
+  let grid = '';
+  for (let g = 0; g <= 2; g++) {
+    const yy = (PT + ih - (g / 2) * ih).toFixed(1);
+    grid += '<line class="ax" x1="' + PL + '" x2="' + (W - PR) + '" y1="' + yy + '" y2="' + yy + '"/>';
+    if (cn.length) {
+      grid += '<text class="tk" x="' + (PL - 6) + '" y="' + (Number(yy) + 3).toFixed(1) +
+        '" text-anchor="end">' + fmt(maxC * g / 2) + '</text>';
+    }
+    if (intl.length) {
+      const uv = maxU * g / 2;
+      grid += '<text class="tk" x="' + (W - PR + 6) + '" y="' + (Number(yy) + 3).toFixed(1) + '">$' +
+        (maxU < 2 ? uv.toFixed(3) : uv.toFixed(1)) + '</text>';
+    }
+  }
+
+  // 折线在失败点处断开：把「没采到」连成一条下滑线会读成「余额掉了」。
+  let lines = '', dots = '';
+  const draw = (arr, yFn, cls, dotCls) => {
+    let seg = [];
+    const flush = () => {
+      if (seg.length > 1) lines += '<polyline class="' + cls + '" points="' + seg.join(' ') + '"/>';
+      seg = [];
+    };
+    for (const p of arr) {
+      if (p.failed) { flush(); continue; }
+      const cx = x(p.t).toFixed(1), cy = yFn(p).toFixed(1);
+      seg.push(cx + ',' + cy);
+      const tip = stamp(p.t) + ' · 积分 ' + fmt(p.credits || 0) + '/' + fmt(p.credits_total || 0) +
+        ' · 健康 ' + (p.accounts_healthy || 0) + '/' + (p.accounts_total || 0) +
+        (p.usd_limit ? ' · 已用 $' + Number(p.usd_used || 0).toFixed(4) + ' / $' + Number(p.usd_limit).toFixed(2) : '') +
+        (p.granularity === 'day' ? ' · 日粒度' : '');
+      dots += '<circle class="' + dotCls + '" cx="' + cx + '" cy="' + cy + '" r="2"><title>' + tip + '</title></circle>';
+    }
+    flush();
+  };
+  draw(cn, p => yC(p.credits), 'ln-cn', 'dt');
+  draw(intl, p => yU(p.usd_used), 'ln-intl', 'dt-intl');
+  // 失败点单画空心圈（两条线共用一个失败标记）。
+  for (const p of all) {
+    if (!p.failed) continue;
+    dots += '<circle class="dt-fail" cx="' + x(p.t).toFixed(1) + '" cy="' + (PT + ih / 2).toFixed(1) +
+      '" r="2.6"><title>' + stamp(p.t) + ' · 这一轮刷新失败，没有采到水位</title></circle>';
+  }
+
+  let axis = '<line class="ax" x1="' + PL + '" x2="' + (W - PR) + '" y1="' + (PT + ih) + '" y2="' + (PT + ih) + '"/>';
+  const ticks = [[all[0], 'start']];
+  const mid = all[Math.floor(all.length / 2)];
+  if (all.length > 2 && x(mid.t) - x(all[0].t) > 90) ticks.push([mid, 'middle']);
+  if (all.length > 1 && x(all[all.length - 1].t) - x(all[0].t) > 90) ticks.push([all[all.length - 1], 'end']);
+  for (const [p, anchor] of ticks) {
+    axis += '<text class="tk" x="' + x(p.t).toFixed(1) + '" y="' + (PT + ih + 16) +
+      '" text-anchor="' + anchor + '">' + day(p.t) + '</text>';
+  }
+
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="余额趋势">' +
+    grid + lines + dots + axis + '</svg>';
+}
+
+async function loadBalances() {
+  const host = $('balChart');
+  if (!host) return;
+  try {
+    const d = await api('balances?range=' + balRange);
+    const series = d.series || {};
+    host.innerHTML = balChartSVG(series);
+    const pts = (series.cn || []).length + (series.intl || []).length;
+    let note = d.last_sample ? '最近采样 ' + ago(new Date(d.last_sample * 1000)) : '还没有采样点';
+    if (pts) note += ' · 窗口内 ' + pts + ' 个点';
+    if (d.save_error) note += ' · 落盘异常：' + d.save_error;
+    $('balNote').textContent = note;
+  } catch (e) {
+    host.innerHTML = '<div class="us-empty">读取余额趋势失败：' + esc(e.message) + '</div>';
+    $('balNote').textContent = '读取失败';
+  }
+}
+
+document.addEventListener('click', ev => {
+  const btn = ev.target.closest('[data-balrange]');
+  if (!btn) return;
+  balRange = btn.dataset.balrange;
+  document.querySelectorAll('[data-balrange]').forEach(b => b.classList.toggle('on', b === btn));
+  loadBalances();
+});
 
 /* renderUsageDim 用量明细（账号/模型维度切换 + 排序），数据一次拉全，切换零请求。 */
 let usDim = 'account', usSort = 'total', usageData = null;

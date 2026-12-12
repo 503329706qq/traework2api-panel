@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"traework2api/internal/balance"
 	"traework2api/internal/httpauth"
 	"traework2api/internal/pool"
 	"traework2api/internal/profile"
@@ -54,6 +55,8 @@ type Config struct {
 	SaveConfig func(raw []byte) ([]string, error)
 	// Egress 可选，出口回退状态摘要（overview 的 egress 字段）。nil = 不展示。
 	Egress func() map[string]any
+	// Balances 可选，余额/积分的水位时间序列。nil = 该接口 501（面板不画趋势卡）。
+	Balances *balance.Store
 }
 
 // Panel 挂在 /panel/ 下，pattern 使用完整路径。
@@ -95,6 +98,7 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
 	p.mux.HandleFunc("GET /panel/api/packages", p.withAuth(p.packages))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usage))
+	p.mux.HandleFunc("GET /panel/api/balances", p.withAuth(p.balances))
 	p.mux.HandleFunc("POST /panel/api/usage/save", p.withAuth(p.usageSave))
 	p.mux.HandleFunc("GET /panel/api/config", p.withAuth(p.getConfig))
 	p.mux.HandleFunc("POST /panel/api/config", p.withAuth(p.saveConfig))
@@ -665,6 +669,39 @@ func (p *Panel) usageSave(w http.ResponseWriter, r *http.Request) {
 	}
 	p.cfg.Usage.Save()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+
+// balances 余额/积分趋势：按 realm 返回水位序列（只读，不改任何状态）。
+//
+// 为什么单独一条接口而不是塞进 overview：序列有几千点，overview 是 5 秒一刷的
+// 高频接口，把历史压上去会让每次刷新都多传几十 KB，还会挤掉真正要看的那几个数字。
+func (p *Panel) balances(w http.ResponseWriter, r *http.Request) {
+	if p.cfg.Balances == nil {
+		writeErr(w, http.StatusNotImplemented, "balance store not available")
+		return
+	}
+	// 窗口：7d / 30d / 90d，缺省 30d；其余值按 30d 处理（前端只发这三个）。
+	days := 30
+	switch r.URL.Query().Get("range") {
+	case "7d":
+		days = 7
+	case "90d":
+		days = 90
+	}
+	now := time.Now()
+	series := p.cfg.Balances.Range(now.Add(-time.Duration(days)*24*time.Hour), now)
+	last := p.cfg.Balances.LastSample()
+	out := map[string]any{
+		"now":        now.Unix(),
+		"range_days": days,
+		"series":     series,
+		"save_error": p.cfg.Balances.SaveError(),
+	}
+	if !last.IsZero() {
+		out["last_sample"] = last.Unix()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (p *Panel) getConfig(w http.ResponseWriter, r *http.Request) {

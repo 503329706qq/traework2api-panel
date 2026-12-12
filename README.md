@@ -279,6 +279,27 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
 
 ## 运维
 
+### 余额 / 积分趋势（`data/balances.json`）
+
+面板「积分构成」页顶部多了一张**余额趋势**卡：左轴国内积分余量、右轴国际美元已用，
+7 / 30 / 90 天切换。它回答的是「池子还剩多少、照这个速度还能撑几天」——`internal/usage`
+记的是**流量**（每次调用花多少 token），水位是另一件事，两者相除才有消耗速率。
+
+- **采样**：进程里一个 goroutine，节拍 = `schedule.balance_refresh_minutes`（缺省 5 分钟；
+  积分刷新关着时退回 30 分钟），启动先记一个点。采样**只读池子状态**（`pool.List()`），不再打上游。
+- **折叠**：同一小时只留最后一个点（30 天 = 720 点）；超过 30 天折成日点（每天最后一个）再留 365 天；
+  更早的淘汰。5 分钟一次的刷新因此不会把曲线撑成 12 倍。
+- **失败**：某一轮刷新失败也记点（`failed`），图上画空心、折线在那里断开——「没采到」不等于「掉到 0」。
+- **口径**：积分与美元不可换算，两条线**各用一条轴、绝不相加**；账号数（total / healthy）与水位同一时刻
+  记录，因为「只剩 2 个健康号」时余额再高也没用。
+- **文件**：`data/balances.json`（与 `state.json` 同目录，`internal/safefile` 原子写 + `.bak`）。
+  写不进去只记 `save_error` 并让面板显示，不影响刷新与转发。
+- **API**：`GET /panel/api/balances?range=7d|30d|90d` →
+  `{series: {cn: [...], intl: [...]}, range_days, last_sample, save_error}`；其他 range 值按 30 天。
+
+不做的两件事（与设计稿一致）：**不做积分流水归因**（差值法在「同周期既签到又调用」时归因不明，
+等一期数据出来再说）、**不在图上外推「还能撑几天」**（采样是离散的，点数不够时外推只会得到荒谬结论）。
+
 ### 入站安全（`security.ip_blacklist` / CORS）
 
 网关默认对全网开放，被扫是必然的。两件最便宜的止血工具：
@@ -1389,6 +1410,7 @@ internal/server/  三种入站协议（chat / responses / messages）+ 共用请
 internal/panel/   /panel/ 管理页（go:embed）
 internal/session/ 会话粘性（会话 → 账号 绑定表）
 internal/jsonscan/ 大 body 的顶层字段字节级扫描（快路径，回退 encoding/json）
+internal/balance/   余额/积分水位时间序列（小时折叠 + 日折叠，落盘 balances.json）
 internal/prompt/  系统提示词（内置默认 + 文件覆盖 + 改写）
 internal/usage/   调用用量台账（分桶 + 持久化）
 login.sh / signin.sh / credit.sh  运维脚本

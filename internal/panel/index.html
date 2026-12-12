@@ -793,6 +793,14 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   border-radius: 8px; font: 12.5px/1.65 var(--mono); overflow-x: auto; white-space: pre; }
 .cn-item .note { font-size: 12px; color: var(--ink-3); }
 
+/* 余额趋势（双轴折线）：左轴国内积分余量、右轴国际美元已用，不共轴相加。 */
+.uschart-hd button.on { border-color: var(--accent); color: var(--accent); }
+.uschart-body .ln-cn { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.uschart-body .ln-intl { fill: none; stroke: var(--warn); stroke-width: 1.8; }
+.uschart-body .dt { fill: var(--accent); }
+.uschart-body .dt-intl { fill: var(--warn); }
+.uschart-body .dt-fail { fill: var(--surface); stroke: var(--ink-3); stroke-width: 1.2; }
+
 </style>
 </head>
 <body>
@@ -1412,6 +1420,27 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 
     <!-- 积分构成 -->
     <section class="view" id="view-packages" hidden>
+      <div class="uschart">
+        <div class="uschart-hd">
+          <span class="lb">余额趋势</span>
+          <span class="legend">
+            <span class="sw sw-p"></span>国内积分余量（左轴）
+            <span class="sep"></span>
+            <span class="sw sw-hit"></span>国际美元已用（右轴）
+          </span>
+          <span class="grow"></span>
+          <span class="note" id="balNote">—</span>
+          <button class="xs ghost" data-balrange="7d">7 天</button>
+          <button class="xs ghost on" data-balrange="30d">30 天</button>
+          <button class="xs ghost" data-balrange="90d">90 天</button>
+        </div>
+        <div class="uschart-body" id="balChart"></div>
+        <div class="pad" style="padding-top:0">
+          <span class="hint">采样点按小时折叠（同一小时只留最后一个）。空心点＝那一轮刷新失败（没采到），
+            不是掉到 0；空心点前后曲线断开。积分与美元不可换算，所以两条线各用一条轴，绝不叠加。</span>
+        </div>
+      </div>
+
       <div class="box">
         <header>
           <h3>积分到期分布</h3>
