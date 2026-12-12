@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"traework2api/internal/alert"
 	"traework2api/internal/auth"
 	"traework2api/internal/billing"
 	"traework2api/internal/keyquota"
@@ -28,6 +29,7 @@ import (
 	"traework2api/internal/session"
 	"traework2api/internal/upstream"
 	"traework2api/internal/usage"
+	"traework2api/internal/watchdog"
 )
 
 // appVersion 面板版本，透出到 /panel/api/overview 的 version（与 workbuddy2api-panel 同口径）。
@@ -315,6 +317,7 @@ func main() {
 		StreamFirstTokenTimeout: time.Duration(cfg.StreamRecovery.FirstTokenTimeoutMs) * time.Millisecond,
 		StreamMaxAggregateBytes: cfg.StreamRecovery.MaxAggregateBytes,
 		QuotaTotal:              cfg.KeyQuotaTotalDaily,
+		IPBlacklist:             cfg.Security.IPBlacklist,
 	})
 	// 出口回退（方案 E）：启动时编译一次图，非法配置直接退出（fail fast）。
 	// 缺省（enabled=false / edges 为空）完全关闭，行为与旧版逐位一致。
@@ -411,14 +414,57 @@ func main() {
 			sess.Apply(session.Config{Enabled: next.SessionSticky.Enabled, TTL: next.SessionTTL, IdleTTL: next.SessionIdleTTL})
 			// 来源记录开关是热项（每次请求现读）；归档段需重启，由 RestartFields 如实报出。
 			h.SetRequestClientInfo(next.Logging.RequestClientInfo)
+			// 入站黑名单是热项：替换整份前缀表，下一次请求即按新规则判。
+			h.SetIPBlacklist(next.Security.IPBlacklist)
 			return RestartFields(bound, next), nil
 		},
 	})
 	h.MountPanel(pn)
 
+	// 账号池可用性告警 + 上游模型目录监控（2026-12-12 搬自 workbuddy2api-panel）。
+	// 两者共用一套 webhook：告警走阈值规则，目录变动走 Notify（无阈值语义，不看 Enabled）。
+	alertMon := alert.New(alert.Config{
+		Enabled:          cfg.Alerting.Enabled,
+		WebhookURL:       cfg.Alerting.WebhookURL,
+		Secret:           cfg.Alerting.Secret,
+		Interval:         time.Duration(cfg.Alerting.IntervalSeconds) * time.Second,
+		MinHealthyCN:     cfg.Alerting.MinHealthyCN,
+		MinHealthyIntl:   cfg.Alerting.MinHealthyIntl,
+		RecoverHealthy:   cfg.Alerting.RecoverHealthy,
+		BreakerThreshold: cfg.Alerting.BreakerThreshold,
+		ForTicks:         cfg.Alerting.ForTicks,
+		ClearTicks:       cfg.Alerting.ClearTicks,
+		SendResolve:      cfg.Alerting.SendResolve,
+	}, poolHealth{pool: p, breakerThreshold: cfg.Pool.BreakerThreshold})
+	if alertMon.Enabled() {
+		log.Printf("[alert] 已启用：min_healthy cn=%d intl=%d，webhook 已配置", cfg.Alerting.MinHealthyCN, cfg.Alerting.MinHealthyIntl)
+	} else if cfg.Alerting.WebhookURL == "" {
+		log.Printf("[alert] 未配置 alerting.webhook_url：池子告警与目录监控都不会推送")
+	} else {
+		log.Printf("[alert] 规则告警关闭（alerting.enabled=false），目录监控仍会推送")
+	}
+
+	var wd *watchdog.Monitor
+	if cfg.Watchdog.Enabled {
+		wdFile := cfg.Watchdog.File
+		if wdFile == "" {
+			wdFile = filepath.Join(filepath.Dir(cfg.StateFile), "watchdog.json")
+		}
+		wd = watchdog.New(watchdog.Config{
+			Interval: time.Duration(cfg.Watchdog.IntervalSeconds) * time.Second,
+			File:     wdFile,
+		}, h.Models, alertMon)
+		log.Printf("[watchdog] 已启用：每 %v 比对一次模型目录（基线 %s）",
+			time.Duration(cfg.Watchdog.IntervalSeconds)*time.Second, wdFile)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go sch.Run(ctx)
+	go alertMon.Run(ctx)
+	if wd != nil {
+		go wd.Run(ctx)
+	}
 	// 启动补跑：排程定在 9 点而进程 10 点才起来是常态，不补跑等于当天整天不签。
 	go sch.CatchUp()
 	// agent 基址的动态发现（TNC get_domains/v5）：首轮在后台跑，不阻塞启动；
@@ -474,4 +520,43 @@ func main() {
 		os.Exit(1)
 	}
 	log.Printf("bye")
+}
+
+// poolHealth 把池子快照聚合成 alert.Source 需要的口径。
+//
+// realm 不是 intl 的一律算 cn：老凭证文件没有 realm 字段（auth.Realm() 返回空），
+// 它们本来就是国内号，这里不能因为「字段为空」就把号算到 intl 去。
+type poolHealth struct {
+	pool             *pool.Pool
+	breakerThreshold int
+}
+
+func (s poolHealth) Health(realm string) alert.Health {
+	var h alert.Health
+	if s.pool == nil {
+		return h
+	}
+	wantIntl := realm == auth.RealmIntl
+	for _, st := range s.pool.List() {
+		if (st.Realm == auth.RealmIntl) != wantIntl {
+			continue
+		}
+		h.Total++
+		switch {
+		case st.Disabled:
+			h.Disabled++
+		case st.Cooling:
+			h.Cooling++
+		default:
+			h.Healthy++
+		}
+		if s.breakerThreshold > 0 && st.ErrCount >= s.breakerThreshold {
+			h.Breaker++
+		}
+		if st.Degraded > 0 {
+			h.Degraded++
+		}
+		h.InFlight += st.InFlight
+	}
+	return h
 }

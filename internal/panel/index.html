@@ -1230,6 +1230,72 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
           </div>
         </div>
 
+        <div class="box">
+          <header><h3>入站安全</h3></header>
+          <div class="pad">
+            <div class="hint">7864 默认对全网开放：被扫是必然的。这里能最便宜地止血——命中的 IP/CIDR 在入口直接 403，
+              且**拦在鉴权与请求日志之前**（被拦的扫描流量不选号、不写台账）。<code>/healthz</code> 与
+              <code>/panel/</code> 豁免，坏规则不会让探活失败、也不会把你自己关在面板外。</div>
+            <label class="fld" style="margin-top:8px"><span class="lb">IP / CIDR 黑名单</span>
+              <input name="security_ip_blacklist" placeholder="1.2.3.4, 5.6.0.0/16">
+              <span class="hint">逗号分隔；裸 IP 与 CIDR 都认。留空 = 不拦。保存后立即生效（无需重启）。
+                只有直连对端是回环/私网时才信 <code>X-Forwarded-For</code> 首段——对端是公网时那个头是客户端自己写的。</span></label>
+          </div>
+        </div>
+
+        <div class="box">
+          <header><h3>告警与目录监控</h3></header>
+          <div class="pad">
+            <div class="hint">池子「悄悄挂掉」必须有人被叫醒：2026-12-11 上游把整池判 4011，当天 132 个请求全错却是隔天人工发现的。
+              这里填一个 webhook，健康账号低于阈值、或上游模型目录改了，都会推一条 JSON（Secret 非空时带 <code>X-TW2A-Signature: sha256=…</code>）。</div>
+            <div class="grid3" style="margin-top:8px">
+              <label class="fld"><span class="lb">启用池子告警</span>
+                <select name="alerting_enabled"><option value="false">关</option><option value="true">开</option></select>
+                <span class="hint">只看阈值规则；目录监控不受此开关影响</span></label>
+              <label class="fld"><span class="lb">Webhook 地址</span>
+                <input name="alerting_webhook_url" placeholder="https://example.com/hook">
+                <span class="hint">留空 = 全部静默（含目录监控）</span></label>
+              <label class="fld"><span class="lb">签名密钥</span>
+                <input name="alerting_secret" placeholder="留空不签名">
+                <span class="hint">HMAC-SHA256，接收方据此验真</span></label>
+            </div>
+            <div class="grid3">
+              <label class="fld"><span class="lb">采样周期（秒）</span>
+                <input name="alerting_interval_seconds" type="number" min="5" placeholder="30"></label>
+              <label class="fld"><span class="lb">国内最少可用号</span>
+                <input name="alerting_min_healthy_cn" type="number" min="0" placeholder="1">
+                <span class="hint">低于它即告警；0 = 不启用这条规则</span></label>
+              <label class="fld"><span class="lb">国际最少可用号</span>
+                <input name="alerting_min_healthy_intl" type="number" min="0" placeholder="0"></label>
+            </div>
+            <div class="grid3">
+              <label class="fld"><span class="lb">恢复到几个算恢复</span>
+                <input name="alerting_recover_healthy" type="number" min="1" placeholder="1"></label>
+              <label class="fld"><span class="lb">熔断账号阈值</span>
+                <input name="alerting_breaker_threshold" type="number" min="0" placeholder="0">
+                <span class="hint">熔断中的号数达到它告警；0 = 关</span></label>
+              <label class="fld"><span class="lb">发送否恢复通知</span>
+                <select name="alerting_send_resolve"><option value="false">不发送</option><option value="true">发送</option></select></label>
+            </div>
+            <div class="grid3">
+              <label class="fld"><span class="lb">连续几轮确认告警</span>
+                <input name="alerting_for_ticks" type="number" min="1" placeholder="2"></label>
+              <label class="fld"><span class="lb">连续几轮确认恢复</span>
+                <input name="alerting_clear_ticks" type="number" min="1" placeholder="2"></label>
+              <label class="fld"><span class="lb">启用上游目录监控</span>
+                <select name="watchdog_enabled"><option value="false">关</option><option value="true">开</option></select>
+                <span class="hint">模型增删/窗口/通道/倍率变了就推一条</span></label>
+            </div>
+            <div class="grid3">
+              <label class="fld"><span class="lb">目录比对周期（秒）</span>
+                <input name="watchdog_interval_seconds" type="number" min="60" placeholder="3600"></label>
+              <label class="fld"><span class="lb">基线文件</span>
+                <input name="watchdog_file" placeholder="data/watchdog.json">
+                <span class="hint">留空 = 与 state_file 同目录的 watchdog.json</span></label>
+            </div>
+          </div>
+        </div>
+
         <div class="savebar">
           <span class="grow"></span>
           <span class="restart-note" id="cfgNote"></span>

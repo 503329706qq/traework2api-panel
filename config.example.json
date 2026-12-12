@@ -10,8 +10,12 @@
     "soft_rate_max": "2h"
   },
   "schedule": {
-    "checkin_hours": [9],
-    "keepalive_hours": [3],
+    "checkin_hours": [
+      9
+    ],
+    "keepalive_hours": [
+      3
+    ],
     "checkin_enabled": true,
     "keepalive_enabled": true,
     "balance_refresh_enabled": true,
@@ -84,5 +88,26 @@
     "enabled": false,
     "timeout_seconds": 5,
     "max_concurrency": 16
+  },
+  "alerting": {
+    "enabled": false,
+    "webhook_url": "",
+    "secret": "",
+    "interval_seconds": 30,
+    "min_healthy_cn": 1,
+    "min_healthy_intl": 0,
+    "recover_healthy": 1,
+    "breaker_threshold": 0,
+    "for_ticks": 2,
+    "clear_ticks": 2,
+    "send_resolve": true
+  },
+  "watchdog": {
+    "enabled": false,
+    "interval_seconds": 3600,
+    "file": "data/watchdog.json"
+  },
+  "security": {
+    "ip_blacklist": []
   }
 }

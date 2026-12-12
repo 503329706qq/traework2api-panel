@@ -279,6 +279,56 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
 
 ## 运维
 
+### 入站安全（`security.ip_blacklist` / CORS）
+
+网关默认对全网开放，被扫是必然的。两件最便宜的止血工具：
+
+- **IP / CIDR 黑名单**（`security.ip_blacklist`）：命中的客户端在**入口**直接
+  `403 {"error":{"code":"ip_blocked"}}`，先于鉴权与请求日志——被拦的扫描流量不选号、不写台账。
+  `/healthz` 与 `/panel/` 豁免：坏规则不能让探活失败触发重启，也不能把运维自己关在面板外
+  （面板是唯一的在线恢复入口）。裸 IP 与 CIDR 混写，非法条目跳过并留一行 WARN。
+  直连对端是**回环/私网**时才信 `X-Forwarded-For` 首段（Caddy 反代、Docker 桥接都属这类）；
+  对端是公网时那个头是客户端自己写的，信它等于把黑名单交给攻击者。**热改生效，无需重启**。
+- **CORS**：只给「本机页面」回 `Access-Control-*` —— `localhost` / `127.0.0.1` / `::1`，
+  以及 `file://` / `app://` / `null`（Electron、文件页）。远端网页拿不到这些头，浏览器就读不到
+  响应体。不引入 `Access-Control-Allow-Origin: *`：本网关只有一把管理员密钥，通配等于让任意网页
+  借浏览器读带密钥的响应。`file://` / `null` 这类**只在启用鉴权后放行**——没配 key 时浏览器分不清
+  「本机文件页」和别人的沙箱 iframe。`/panel/` 是管理面、与网关同源，刻意不回 CORS。
+
+```json
+"security": { "ip_blacklist": ["203.0.113.7", "198.51.100.0/24"] }
+```
+
+### 池子告警与上游目录监控（`alerting` / `watchdog`）
+
+两个盲区各对应一个包，共用一套 webhook（`alerting.webhook_url`）：
+
+- **`internal/alert`**：账号池可用性阈值告警。`min_healthy_cn` / `min_healthy_intl` 是"该地区至少要有几个可选号"，
+  `recover_healthy` 是恢复到几个才算恢复；`for_ticks` / `clear_ticks` 要求连续几轮确认（单轮抖动不告警，
+  也不会在阈值附近来回横跳刷 resolve）。`breaker_threshold > 0` 时额外盯熔断账号数。
+- **`internal/watchdog`**：上游模型目录改版监控。每小时对 `/v1/models` 的关键属性（窗口 / Max 变体 /
+  通道 / 订阅档 / 上代标记 / 基准倍率）取指纹，模型增删或属性变化就推一条。首次只落基线不推送，
+  基线存在 `watchdog.file`（缺省与 `state_file` 同目录的 `watchdog.json`），**重启后接着上次比**，
+  不会把同一份目录再报一次。
+
+```json
+"alerting": {
+  "enabled": true, "webhook_url": "https://example.com/hook", "secret": "",
+  "interval_seconds": 30, "min_healthy_cn": 1, "min_healthy_intl": 0,
+  "recover_healthy": 1, "breaker_threshold": 0,
+  "for_ticks": 2, "clear_ticks": 2, "send_resolve": true
+},
+"watchdog": { "enabled": true, "interval_seconds": 3600, "file": "data/watchdog.json" }
+```
+
+推送体是 JSON（`internal/alert.Payload`）：`event` 为 `alert` / `resolve` / `notify`，带 `rule`、`severity`、
+`message` 与两地区快照（`total/healthy/cooling/disabled/breaker/degraded/in_flight`）。
+`secret` 非空时带 `X-TW2A-Signature: sha256=<hex>`（HMAC-SHA256，接收方可验真）。
+`Notify`（目录变动走这条）只要配了 webhook 就发，**不看 `alerting.enabled`**——只想收目录变动而
+暂时关掉健康告警是允许的。
+
+注意：告警与监控的 ticker 都是进程启动时起的，改这几项**需要重启**才生效（保存后配置页会标「需重启」）。
+
 ### 落盘健康度（`pool.async_state_save` / overview 的 `state_save_error`）
 
 `pool.async_state_save` 缺省 `false`（锁内同步写，与旧版逐字节一致）。设为 `true` 后，

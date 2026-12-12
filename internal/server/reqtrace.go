@@ -198,6 +198,24 @@ func logChatRow(tr *reqTrace, status int, outcome string, dur time.Duration, wit
 
 // ServeHTTP 在有记录器时给对话路径套追踪，其余路径原样透传。
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 1) CORS 头必须在任何 WriteHeader 之前落（401/403 与流式错误也要让浏览器读得到）；
+	//    面板是管理面、与网关同源，刻意不回 CORS——放开等于让同机任意网页借管理员密钥
+	//    读面板数据、改配置。预检不带凭据，直接 204。
+	if p := r.URL.Path; !strings.HasPrefix(p, "/panel/") {
+		if origin := r.Header.Get("Origin"); origin != "" && applyCORS(w.Header(), origin, strings.TrimSpace(h.runtime().APIKey) != "") {
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+	}
+	// 2) 入站 IP 黑名单：整站第一道闸，先于鉴权与请求日志——被拦的扫描流量不选号、
+	//    不写台账（记下来正是要被清掉的那种噪音）。/healthz 与 /panel/ 豁免：坏规则不能
+	//    让探活失败触发重启，也不能把运维自己关在面板外（面板是唯一的在线恢复入口）。
+	if p := r.URL.Path; p != "/healthz" && !strings.HasPrefix(p, "/panel/") && h.ipBlocked(r) {
+		writeOpenAIError(w, http.StatusForbidden, "ip_blocked", "client IP is blocked by gateway policy")
+		return
+	}
 	rec, clientInfo := h.cfg.RequestLog, h.traceClientInfo()
 	if rec == nil || !tracedPath(r.URL.Path) {
 		h.mux.ServeHTTP(w, r)

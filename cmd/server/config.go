@@ -58,6 +58,46 @@ type Config struct {
 		// 名额满时这次回查直接跳过（少报一次命中优于拖垮主链路），不排队。
 		MaxConcurrency int `json:"max_concurrency"`
 	} `json:"billing"`
+	// Alerting 账号池可用性阈值告警 + 事件通知出口（2026-12-12 搬自 workbuddy2api）。
+	//
+	// 只为了一件事：池子「悄悄挂掉」必须有人被叫醒。2026-12-11 上游把整池判 4011，
+	// 当天 132 个请求 132 个错、0 token，却是隔天人工发现的。
+	//
+	// 阈值语义：MinHealthyCN/MinHealthyIntl = 该地区至少要有几个「可选号」；
+	// RecoverHealthy = 恢复到几个才发 resolve；ForTicks/ClearTicks = 连续几轮确认
+	// （单轮抖动不告警，也不刷 resolve）。BreakerThreshold>0 时额外看熔断账号数。
+	// Webhook 收到的 body 是 JSON（见 internal/alert.Payload），Secret 非空时带
+	// X-TW2A-Signature: sha256=<hex> 供接收方校验。
+	Alerting struct {
+		Enabled          bool   `json:"enabled"`
+		WebhookURL       string `json:"webhook_url"`
+		Secret           string `json:"secret"`
+		IntervalSeconds  int    `json:"interval_seconds"` // 0 = 30s
+		MinHealthyCN     int    `json:"min_healthy_cn"`
+		MinHealthyIntl   int    `json:"min_healthy_intl"`
+		RecoverHealthy   int    `json:"recover_healthy"`
+		BreakerThreshold int    `json:"breaker_threshold"`
+		ForTicks         int    `json:"for_ticks"`
+		ClearTicks       int    `json:"clear_ticks"`
+		SendResolve      bool   `json:"send_resolve"`
+	} `json:"alerting"`
+	// Watchdog 上游模型目录改版监控：对 /v1/models 的关键属性取指纹，变了就推一条
+	// 通知（复用 alerting.webhook_url）。默认关闭——只在想第一时间知道上游改了目录时开。
+	// File 是基线落盘路径（相对 config.json 所在目录），空 = data/watchdog.json。
+	Watchdog struct {
+		Enabled         bool   `json:"enabled"`
+		IntervalSeconds int    `json:"interval_seconds"` // 0 = 3600s
+		File            string `json:"file"`
+	} `json:"watchdog"`
+	// Security 入站访问控制（2026-12-12 搬自 workbuddy2api）。
+	//
+	// IPBlacklist 一份 IP / CIDR 列表，命中即在入口 403 ip_blocked，先于鉴权与请求日志；
+	// /healthz 与 /panel/ 豁免（坏规则不能让探活失败，也不能把运维关在面板外）。
+	// 直连对端是回环/私网时才信 X-Forwarded-For 首段——对端是公网时那个头是客户端自己
+	// 写的，信它等于把黑名单交给攻击者。热改生效，不需要重启。
+	Security struct {
+		IPBlacklist []string `json:"ip_blacklist"`
+	} `json:"security"`
 	// KeyQuotaTotalDaily 百分比配额的**分母**：所有 key 合计的日请求总量。
 	//
 	// 例：keys 里两把分别写 "30%" 与 "50%"，本项 10000，
@@ -401,6 +441,10 @@ func Default() *Config {
 	// 与 schedule 那几个开关同一套「缺省 true 靠这里赋值、JSON 显式 false 才关」的写法。
 	c.Upstream.HostDiscovery = true
 	c.Upstream.HostDiscoveryHours = 6
+	// 告警与目录监控缺省关闭（与 workbuddy 一致）：没配 webhook 时开着只会白跑 ticker。
+	// 阈值给一组保守缺省，开了就按它判，不用先把每一项都写一遍。
+	c.Alerting.MinHealthyCN = 1
+	c.Alerting.RecoverHealthy = 1
 	c.Pool.MaxInFlight = 3
 	c.Pool.BreakerThreshold = 3
 	c.Pool.BreakerCooldown = "10m"
@@ -1005,6 +1049,13 @@ func RestartFields(bound, next *Config) []string {
 	}
 	if next.KeyQuotaFile != bound.KeyQuotaFile {
 		out = append(out, "key_quota_file")
+	}
+	// 告警与目录监控：ticker 是启动时起的，改开关/周期都要重启才生效。
+	if next.Alerting != bound.Alerting {
+		out = append(out, "alerting")
+	}
+	if next.Watchdog != bound.Watchdog {
+		out = append(out, "watchdog")
 	}
 	// 请求归档整段是启动时建的（reqlog.New 之后不再重配）；request_client_info 是热项，不在此列。
 	if next.Logging.RequestArchiveEnabled != bound.Logging.RequestArchiveEnabled ||

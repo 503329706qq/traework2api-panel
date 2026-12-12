@@ -2660,12 +2660,26 @@ const CFG_MAP = {
   host_discovery: ['upstream', 'host_discovery'], host_discovery_hours: ['upstream', 'host_discovery_hours'],
   agent_host: ['upstream', 'agent_host'], agent_host_intl: ['upstream', 'agent_host_intl'],
   max_function: ['upstream', 'max_function'],
+  // 告警与上游目录监控（2026-12-12 搬自 workbuddy2api）：两者共用一套 webhook。
+  alerting_enabled: ['alerting', 'enabled'], alerting_webhook_url: ['alerting', 'webhook_url'],
+  alerting_secret: ['alerting', 'secret'], alerting_interval_seconds: ['alerting', 'interval_seconds'],
+  alerting_min_healthy_cn: ['alerting', 'min_healthy_cn'], alerting_min_healthy_intl: ['alerting', 'min_healthy_intl'],
+  alerting_recover_healthy: ['alerting', 'recover_healthy'], alerting_breaker_threshold: ['alerting', 'breaker_threshold'],
+  alerting_for_ticks: ['alerting', 'for_ticks'], alerting_clear_ticks: ['alerting', 'clear_ticks'],
+  alerting_send_resolve: ['alerting', 'send_resolve'],
+  watchdog_enabled: ['watchdog', 'enabled'], watchdog_interval_seconds: ['watchdog', 'interval_seconds'],
+  watchdog_file: ['watchdog', 'file'],
+  // 入站安全（2026-12-12 搬自 workbuddy2api）：IP/CIDR 黑名单，命中即 403，热改生效。
+  security_ip_blacklist: ['security', 'ip_blacklist'],
 };
 // ARRAY_FIELDS 逗号分隔提交成 JSON 数组（后端是 []int）；BOOL_FIELDS 用 select 的
 // "true"/"false" 提交成 JSON 布尔——直接把字符串塞进 json 会让后端 Unmarshal 失败。
 const ARRAY_FIELDS = ['checkin_hours', 'keepalive_hours'];
+// STRING_ARRAY_FIELDS 逗号分隔提交成 JSON 字符串数组（后端是 []string，如 IP 黑名单）。
+// 与 ARRAY_FIELDS 分开：那个走 Number()，把 1.2.3.4 转成 NaN 会静默清空整张名单。
+const STRING_ARRAY_FIELDS = ['security_ip_blacklist'];
 const BOOL_FIELDS = ['checkin_enabled', 'keepalive_enabled', 'balance_refresh_enabled', 'session_sticky_enabled',
-  'host_discovery', 'queue_per_model'];
+  'host_discovery', 'queue_per_model', 'alerting_enabled', 'alerting_send_resolve', 'watchdog_enabled'];
 
 // CFG_RESTART 字段 → 重启后端的键名（与 cmd/server 的 RestartFields 一一对应）。
 // 这里只用来「提前告知」：改这些字段一定要重启，保存后就能在表单上看见标记，
@@ -2688,6 +2702,13 @@ const CFG_RESTART = {
   session_sticky_gc_interval: 'session_sticky.gc_interval',
   daily_req_cap: 'pool.daily_req_cap',
   host_discovery: 'upstream.host_discovery', host_discovery_hours: 'upstream.host_discovery_hours',
+  // 告警与目录监控：ticker/客户端都是启动时建的，改任何一项都要重启（后端 RestartFields 同口径）。
+  alerting_enabled: 'alerting', alerting_webhook_url: 'alerting', alerting_secret: 'alerting',
+  alerting_interval_seconds: 'alerting', alerting_min_healthy_cn: 'alerting',
+  alerting_min_healthy_intl: 'alerting', alerting_recover_healthy: 'alerting',
+  alerting_breaker_threshold: 'alerting', alerting_for_ticks: 'alerting',
+  alerting_clear_ticks: 'alerting', alerting_send_resolve: 'alerting',
+  watchdog_enabled: 'watchdog', watchdog_interval_seconds: 'watchdog', watchdog_file: 'watchdog',
 };
 // RESTART_LABEL 键名 → 人话，用于保存回执与待重启横幅（只列可能出现的，未知键原样显示）。
 const RESTART_LABEL = {
@@ -2699,6 +2720,7 @@ const RESTART_LABEL = {
   'upstream.host_discovery': '域名自动跟进', 'upstream.host_discovery_hours': '域名跟进周期',
   'pool.daily_req_cap': '每日请求上限', 'key_quota_file': '密钥配额文件',
   'logging.request_archive': '请求归档',
+  'alerting': '告警推送', 'watchdog': '上游目录监控',
 };
 function restartLabel(k) { return RESTART_LABEL[k] || k; }
 // 未重启前一直记着「哪些改动还悬着」：刷新页面也不该忘（存在 localStorage）。
@@ -2829,6 +2851,8 @@ function collectConfig() {
     if (raw === '') continue;                       // 空 = 沿用现值
     if (ARRAY_FIELDS.includes(name)) {
       put(cfgLoaded, path, raw.split(/[,，\s]+/).filter(Boolean).map(Number));
+    } else if (STRING_ARRAY_FIELDS.includes(name)) {
+      put(cfgLoaded, path, raw.split(/[,，\s]+/).filter(Boolean));
     } else if (BOOL_FIELDS.includes(name)) {
       put(cfgLoaded, path, raw === 'true');
     } else {

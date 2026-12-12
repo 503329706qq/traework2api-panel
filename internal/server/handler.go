@@ -29,9 +29,13 @@ import (
 
 // Config handler 依赖。
 type Config struct {
-	Pool         *pool.Pool
-	Upstream     *upstream.Client
-	APIKey       string        // 空 = 不鉴权
+	Pool     *pool.Pool
+	Upstream *upstream.Client
+	APIKey   string // 空 = 不鉴权
+	// IPBlacklist 入站 IP / CIDR 黑名单（config security.ip_blacklist）。
+	// 命中即在入口 403 ip_blocked，不选号、不写请求日志；/healthz 与 /panel/ 豁免
+	// ——坏规则不能让探活失败，也不能把运维自己关在面板外。热改由 SetIPBlacklist 生效。
+	IPBlacklist  []string
 	MaxRotate    int           // 单请求最多换号次数，默认 3
 	RefreshSkew  time.Duration // token 预刷新窗口，默认 24h
 	DefaultModel string        // 默认 glm-5.2
@@ -120,6 +124,10 @@ type Handler struct {
 
 	// fallback 出口回退有向图 + 策略（方案 E 第 2/3 层）。零值 = 空图 = 关闭。
 	fallback fallbackState
+
+	// ipBlockMu 护 ipBlock：面板保存后热替换（整份前缀表），读路径每次请求都要过。
+	ipBlockMu sync.RWMutex
+	ipBlock   ipBlacklist
 }
 
 // NewHandler 构建 handler。
@@ -134,6 +142,7 @@ func NewHandler(cfg Config) *Handler {
 		cfg.DefaultModel = upstream.DefaultConfigName
 	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux(), paidFree: map[string]bool{}, planDenied: map[string]time.Time{}}
+	h.SetIPBlacklist(cfg.IPBlacklist)
 	if cfg.Billing != nil {
 		// 回查名额：够用又不至于把上游打满。0/负值退回缺省。
 		n := cfg.BillingMaxConcurrency
