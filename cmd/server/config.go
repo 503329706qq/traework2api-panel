@@ -1061,6 +1061,11 @@ func RestartFields(bound, next *Config) []string {
 	if next.Watchdog != bound.Watchdog {
 		out = append(out, "watchdog")
 	}
+	// 缓存命中回查：client（超时/并发闸）与 handler 的接线都是启动时建的，
+	// 开关或参数一改必须重启；改完不重启的话面板上会一直是「需重启」。
+	if next.Billing != bound.Billing {
+		out = append(out, "billing")
+	}
 	// 请求归档整段是启动时建的（reqlog.New 之后不再重配）；request_client_info 是热项，不在此列。
 	if next.Logging.RequestArchiveEnabled != bound.Logging.RequestArchiveEnabled ||
 		next.Logging.RequestArchiveDir != bound.Logging.RequestArchiveDir ||

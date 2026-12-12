@@ -2673,6 +2673,9 @@ const CFG_MAP = {
   // 入站安全（2026-12-12 搬自 workbuddy2api）：IP/CIDR 黑名单，命中即 403，热改生效。
   security_ip_blacklist: ['security', 'ip_blacklist'],
   security_trusted_proxies: ['security', 'trusted_proxies'],
+  billing_enabled: ['billing', 'enabled'],
+  billing_timeout_seconds: ['billing', 'timeout_seconds'],
+  billing_max_concurrency: ['billing', 'max_concurrency'],
 };
 // ARRAY_FIELDS 逗号分隔提交成 JSON 数组（后端是 []int）；BOOL_FIELDS 用 select 的
 // "true"/"false" 提交成 JSON 布尔——直接把字符串塞进 json 会让后端 Unmarshal 失败。
@@ -2681,7 +2684,7 @@ const ARRAY_FIELDS = ['checkin_hours', 'keepalive_hours'];
 // 与 ARRAY_FIELDS 分开：那个走 Number()，把 1.2.3.4 转成 NaN 会静默清空整张名单。
 const STRING_ARRAY_FIELDS = ['security_ip_blacklist', 'security_trusted_proxies'];
 const BOOL_FIELDS = ['checkin_enabled', 'keepalive_enabled', 'balance_refresh_enabled', 'session_sticky_enabled',
-  'host_discovery', 'queue_per_model', 'alerting_enabled', 'alerting_send_resolve', 'watchdog_enabled'];
+  'host_discovery', 'queue_per_model', 'alerting_enabled', 'alerting_send_resolve', 'watchdog_enabled', 'billing_enabled'];
 
 // CFG_RESTART 字段 → 重启后端的键名（与 cmd/server 的 RestartFields 一一对应）。
 // 这里只用来「提前告知」：改这些字段一定要重启，保存后就能在表单上看见标记，
@@ -2706,6 +2709,8 @@ const CFG_RESTART = {
   host_discovery: 'upstream.host_discovery', host_discovery_hours: 'upstream.host_discovery_hours',
   // 告警与目录监控：ticker/客户端都是启动时建的，改任何一项都要重启（后端 RestartFields 同口径）。
   alerting_enabled: 'alerting', alerting_webhook_url: 'alerting', alerting_secret: 'alerting',
+  // 缓存命中回查：客户端与接线都是启动时建的（后端 RestartFields 同口径）。
+  billing_enabled: 'billing', billing_timeout_seconds: 'billing', billing_max_concurrency: 'billing',
   alerting_interval_seconds: 'alerting', alerting_min_healthy_cn: 'alerting',
   alerting_min_healthy_intl: 'alerting', alerting_recover_healthy: 'alerting',
   alerting_breaker_threshold: 'alerting', alerting_for_ticks: 'alerting',
@@ -2723,6 +2728,7 @@ const RESTART_LABEL = {
   'pool.daily_req_cap': '每日请求上限', 'key_quota_file': '密钥配额文件',
   'logging.request_archive': '请求归档',
   'alerting': '告警推送', 'watchdog': '上游目录监控',
+  'billing': '缓存命中回查',
 };
 function restartLabel(k) { return RESTART_LABEL[k] || k; }
 // 未重启前一直记着「哪些改动还悬着」：刷新页面也不该忘（存在 localStorage）。

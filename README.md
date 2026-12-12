@@ -337,6 +337,39 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
 | `jsonscan.Peek` | 0.90 ms | 1780 MB/s |
 | `encoding/json.Unmarshal` | 7.93 ms | 202 MB/s |
 
+### 缓存命中回查（`billing`）
+
+**症状**：面板上缓存命中率长期是 0，客户端看 `usage.prompt_tokens_details.cached_tokens` 也是 0。
+**结论**：不是没命中，是**上游根本不报**——Trae 的 SSE `token_usage` 里 `cache_read_input_tokens`
+永远返回 0，真实命中量只在计费账单 `/api/v1/commercial/get_session_usage` 的 `extra_info` 里。
+
+2026-12-12 实测（同一 `conversation_id`、每次 3285 prompt tokens、连发 4 次，模型 `cn:Doubao-Seed-2.1-Turbo`）：
+
+| 观察点 | 数字 |
+|---|---|
+| 响应 `usage.cache_read_input_tokens`（客户端看到的） | 0（4 次全是 0） |
+| 计费账单 `input_token` | 13140（= 4 × 3285） |
+| 计费账单 `cache_read_token` | **11488 → 87.4%** |
+| 打开回查后台账 `cache_hit_tokens` | 11488（与账单一致） |
+
+也就是说第 1 次写前缀缓存、后 3 次基本全命中。**客户端读到 0 不代表没缓存。**
+
+```json
+"billing": { "enabled": true, "timeout_seconds": 5, "max_concurrency": 16 }
+```
+
+- 开启后每条成功请求在**流结束后**异步回查一次账单（有界并发、拿不到名额直接跳过、任何失败都保留 SSE 原值），
+  命中数补进用量台账：`AddCacheHit` 只动 CH/CHN，不重复累加请求数。
+- 账单按 `(账号, session_id)` 聚合，所以回查用的 session_id 必须是**上游那个**：
+  取上游 `metadata` 事件的 `session_id`，其次客户端显式写的 `session_id` / `metadata.session_id`；
+  `conversation_id` 不能拿来查（恒为空）。本仓在出站 body 里会把会话键写成 `session_id`，所以带
+  `conversation_id` / `prompt_cache_key` 的客户端（Codex、Claude Code 等）天然可查。
+- **命中还要求「同账号 + 同前缀 + 未过期」**：池子在多账号轮换，换号即无缓存；因此会话粘性
+  （`session_sticky`）开着时命中率才高。裸 `curl` 每次都是新会话、提示词又只有十几 token，
+  低于上游可缓存的最小前缀，本来就是 0。
+- 代价：每条请求多一次异步 HTTP（5s 超时、并发上限内）；**关着则面板命中率永远显示 0%**，
+  这条开关只影响「看不看得见」，不影响上游是否缓存。
+
 ### 池子告警与上游目录监控（`alerting` / `watchdog`）
 
 两个盲区各对应一个包，共用一套 webhook（`alerting.webhook_url`）：

@@ -1016,6 +1016,26 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
         </div>
 
         <div class="box">
+          <header><h3>缓存命中回查（billing）</h3><span class="grow"></span>
+            <span class="note">整段改动需重启进程</span></header>
+          <div class="pad">
+            <div class="grid3">
+              <label class="fld"><span class="lb">启用回查</span>
+                <select name="billing_enabled"><option value="true">开</option><option value="false">关</option></select></label>
+              <label class="fld"><span class="lb">单次超时（秒）</span>
+                <input name="billing_timeout_seconds" type="number" min="1" placeholder="5"></label>
+              <label class="fld"><span class="lb">回查并发上限</span>
+                <input name="billing_max_concurrency" type="number" min="0" placeholder="16"></label>
+            </div>
+            <span class="hint">为什么需要它：Trae 的 SSE <code>token_usage</code> 里 <code>cache_read_input_tokens</code> 恒为 0，
+              真实命中率只在计费账单里。开启后每条成功请求异步多问一次账单（<b>不阻塞响应</b>），命中数补进用量台账，
+              面板「用量」页的命中率才有真值；关着则命中率永远是 0%。<br>
+              实测（2026-12-12，同一会话同一前缀连发 4 次、每次 3285 tokens）：账单 input=13140、cache_read=11488 → <b>87.4%</b>，
+              而响应 usage 里这两个字段一直报 0。</span>
+          </div>
+        </div>
+
+        <div class="box">
           <header><h3>排程</h3><span class="grow"></span><span class="note">整段改动需重启进程</span></header>
           <div class="pad">
             <div class="grid2">
