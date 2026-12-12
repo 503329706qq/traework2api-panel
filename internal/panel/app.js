@@ -1501,7 +1501,10 @@ function mdSortList(list, f) {
   f = f || mdFilter;
   const out = list.slice();
   const num = v => { const n = Number(v || 0); return Number.isFinite(n) ? n : 0; };
-  if (f.sort === 'context') out.sort((a, b) => num(b.context_length) - num(a.context_length));
+  // 上下文按**生效口径**排：默认开 Max 后，能开 1M 的模型实际吃的是 max 档，
+  // 按 __dev 口径排会让 200K 的模型排在 981K 的前面。
+  const ctx = m => num(m.max_available ? m.context_length_max : m.context_length);
+  if (f.sort === 'context') out.sort((a, b) => ctx(b) - ctx(a));
   else if (f.sort === 'output') out.sort((a, b) => num(b.max_output_tokens) - num(a.max_output_tokens));
   else if (f.sort === 'name') out.sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
   return out;
@@ -1515,10 +1518,33 @@ function mdCaps(m) {
   if (m.free) out.push(['free', '限免', '上游基准倍率 0.00×：现在调用不扣积分（促销结束后上游会恢复原倍率）']);
   if (m.capability === 'reasoning_model') out.push(['ok', '推理']);
   if (m.supports_image) out.push(['warn', '视觉']);
-  if (m.max) out.push(['mute', 'Max 上下文']);
+  // 2026-12-12 起 Max 上下文默认开：能不能开 1M 是选模型时最该看见的信息，
+  // 而 /v1/models 不再单列 <模型>-max 条目，所以胶囊从「选到了孪生条目」改成「能开 Max」。
+  if (m.max_available) {
+    out.push(['ok', 'Max 1M', '本仓默认开 Max 上下文：出站自动发 __max 变体 + Max 面（' +
+      (m.max_model || '—') + '）；默认档 ' + fmtNum(m.context_length) + '，开启后 ' +
+      fmtNum(m.context_length_max) + '。要默认档请显式点名 __dev']);
+  }
   if (m.paid_only) out.push(['warn', '需订阅', '上游 identity_list 里没有 Free 身份：免费号调它必回 1005「plan 权益不足」']);
   if (m.legacy) out.push(['warn', '上代', m.legacy_reason || '客户端已隐藏，本仓仍放行']);
   return out;
+}
+// mdCtxCell 上下文长度单元格：显示**生效**口径。默认开 Max 后，能开 1M 的模型实际吃 max 档，
+// 再显示 __dev 的 200K 只会让人以为「怎么申请了 1M 还是 200K」。默认档放在 tooltip 里。
+function mdCtxCell(m) {
+  const num = v => { const n = Number(v || 0); return Number.isFinite(n) ? n : 0; };
+  const fmt = n => n >= 1000000 ? (Math.round(n / 100000) / 10) + 'M'
+    : (n ? Math.round(n / 1000) + 'K' : '—');
+  const eff = num(m.max_available ? m.context_length_max : m.context_length);
+  let tip = '';
+  if (m.max_available) {
+    tip = '生效口径 ' + fmtNum(m.context_length_max) + '（本仓默认开 Max）；默认档 ' + fmtNum(m.context_length);
+  } else if (m.context_length_max && num(m.context_length_max) !== num(m.context_length)) {
+    tip = '声明口径 max ' + fmtNum(m.context_length_max) + '（本列显示 __dev 实际请求口径，本模型开不到 Max）';
+  }
+  const badge = m.max_available ? ' <span class="note">Max</span>' : '';
+  return '<td class="num"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' +
+    (eff ? fmt(eff) : '—') + badge + '</td>';
 }
 // mdRowHtml 单个模型行（纯渲染，便于独立测试）。
 // 能力/状态做成胶囊挂在模型名下（照 WorkBuddy 的位置）：一列上游枚举（reasoning_model）
@@ -1536,8 +1562,7 @@ function mdRowHtml(m) {
     // 倍率：上游基准积分倍率（客户端选择器同源）。没有就是上游没给，显示 — 而不是编一个数。
     // 0 是「限免」的合法值，不能用真值判断（否则限免行会掉成 —，唯一的信息正好被抹掉）。
     '<td class="num">' + (m.credit_rate != null ? '<b>' + m.credit_rate.toFixed(2) + '×</b>' : '—') + '</td>' +
-    '<td class="num"' + (m.context_length_max ? ' title="声明口径 max ' + fmtNum(m.context_length_max) + '（本列显示的是 __dev 实际请求口径）"' : '') + '>' +
-      (m.context_length ? Math.round(m.context_length / 1000) + 'K' : '—') + '</td>' +
+    mdCtxCell(m) +
     '<td class="num">' + (m.max_output_tokens ? Math.round(m.max_output_tokens / 1000) + 'K' : '—') + '</td></tr>';
 }
 function renderModels() {

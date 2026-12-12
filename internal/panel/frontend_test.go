@@ -55,15 +55,22 @@ function fnLabel(fn) { return FN_LABEL[fn] || fn || '—'; }
 		extractJSFunc(t, src, "switchLabel") + "\n" +
 		extractJSFunc(t, src, "thinkCell") + "\n" +
 		extractJSFunc(t, src, "mdCaps") + "\n" +
+		extractJSFunc(t, src, "mdCtxCell") + "\n" +
 		extractJSFunc(t, src, "mdRowHtml") + `
-const maxRow = mdRowHtml({ id: 'cn:glm-5.2-max', name: 'GLM-5.2', context_length: 1000000, max: true });
-assert.ok(maxRow.includes('Max 上下文'), 'Max 档行没标记: ' + maxRow);
-const baseRow = mdRowHtml({ id: 'cn:glm-5.2', name: 'GLM-5.2', context_length: 116000 });
-assert.ok(!baseRow.includes('Max 上下文'), '普通行不该有 Max 标记: ' + baseRow);
+// 2026-12-12 起 Max 默认开：胶囊按「能开 Max」而不是「选到孪生条目」判定，
+// 上下文列显示生效口径（1M），默认档退到 tooltip。
+const maxRow = mdRowHtml({ id: 'cn:glm-5.2', name: 'GLM-5.2',
+  context_length: 116000, context_length_max: 1000000, max_available: true });
+assert.ok(maxRow.includes('Max 1M'), '能开 Max 的行没标记: ' + maxRow);
+assert.ok(maxRow.includes('1M'), '上下文列没按生效口径显示: ' + maxRow);
+const plainRow = mdRowHtml({ id: 'cn:glm-5.2-nomax', name: 'GLM-5.2',
+  context_length: 200000, context_length_max: 200000 });
+assert.ok(!plainRow.includes('Max 1M'), '开不了 Max 的行不该有标记: ' + plainRow);
+assert.ok(plainRow.includes('200K'), '普通行上下文列不对: ' + plainRow);
 // 订阅专享：Free 号调它必 1005，必须能和普通模型区分开
 const paidRow = mdRowHtml({ id: 'intl:gpt-6.1-sol', name: 'GPT-6.1-Sol', paid_only: true });
 assert.ok(paidRow.includes('需订阅'), '订阅专享模型没标记: ' + paidRow);
-assert.ok(!baseRow.includes('需订阅'), '普通模型不该有需订阅标记: ' + baseRow);
+assert.ok(!plainRow.includes('需订阅'), '普通模型不该有需订阅标记: ' + plainRow);
 `
 	out, err := exec.Command(node, "-e", driver).CombinedOutput()
 	if err != nil {
