@@ -302,6 +302,37 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
 "security": { "ip_blacklist": ["203.0.113.7", "198.51.100.0/24"], "trusted_proxies": [] }
 ```
 
+### 客户端接入（面板「客户端接入」页）
+
+面板左侧「客户端接入」按三个输入（网关地址 / API 密钥 / 模型）生成可直接复制的片段，
+覆盖 curl、OpenAI Python / Node SDK、Claude Code、Codex CLI，以及「其它 OpenAI 兼容客户端」
+（Cursor 之类只要 base_url + key 的）。页面**不写配置、不落盘**：只改输入框，粘贴出去的文本就变了。
+
+- 密钥默认取「配置」页里 `api_key` 的原值；想给别人片段就先在输入框里换掉。
+- 网关同时提供 OpenAI 兼容（`/v1/chat/completions`、`/v1/responses`）与 Anthropic 兼容
+  （`/v1/messages`），但**只认 `Authorization: Bearer`**。所以 Claude Code 那一条必须用
+  `ANTHROPIC_AUTH_TOKEN`——改成 `ANTHROPIC_API_KEY` 会发 `x-api-key`，直接被判未鉴权
+  （`internal/panel/connect_view_test.go` 有反向门禁，防止有人"顺手改回去"）。
+- Codex CLI 用 `wire_api = "chat"`（走 `/v1/chat/completions`），密钥放 `TW2A_API_KEY` 环境变量。
+
+### 大请求体的字节级扫描（`internal/jsonscan`）
+
+聊天请求的 body 里装着整个会话历史，MB 级很常见，而网关自己只用四个顶层字段
+（`stream` / `model` / `max_context` / `tools` 的个数）。旧代码用 `json.Unmarshal` 把
+整棵数组树解进 map 和切片——历史越长越慢、GC 越忙。
+
+`internal/jsonscan` 只做字节级扫描：一遍验证语法 + 按需取顶层字段的**原始值**（零拷贝，
+是 body 的子切片），字符串反转义（含 `\uXXXX` 与代理对）按需处理。`chatCompletions`
+入口在 body ≥ 4KB 时走快路径，**语义一律以 `encoding/json` 为准**：语法不合或字段类型
+不对（例如 `"stream":"true"`）立刻整体回退，结果与旧代码逐字节一致。
+
+本机实测（1.6MB、含 40 段历史的 body）：
+
+| 路径 | 耗时 | 吞吐 |
+|---|---|---|
+| `jsonscan.Peek` | 0.90 ms | 1780 MB/s |
+| `encoding/json.Unmarshal` | 7.93 ms | 202 MB/s |
+
 ### 池子告警与上游目录监控（`alerting` / `watchdog`）
 
 两个盲区各对应一个包，共用一套 webhook（`alerting.webhook_url`）：
@@ -1320,6 +1351,7 @@ internal/scheduler/ 定时签到 + token 保活
 internal/server/  三种入站协议（chat / responses / messages）+ 共用请求链路
 internal/panel/   /panel/ 管理页（go:embed）
 internal/session/ 会话粘性（会话 → 账号 绑定表）
+internal/jsonscan/ 大 body 的顶层字段字节级扫描（快路径，回退 encoding/json）
 internal/prompt/  系统提示词（内置默认 + 文件覆盖 + 改写）
 internal/usage/   调用用量台账（分桶 + 持久化）
 login.sh / signin.sh / credit.sh  运维脚本

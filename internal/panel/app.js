@@ -164,7 +164,7 @@ async function submitKey() {
 }
 
 /* ── 路由 ─────────────────────────────────────────────────────────── */
-const TITLES = { accounts: '账号池', models: '模型', usage: '用量', packages: '积分构成', config: '配置', events: '请求事件', logs: '运行日志' };
+const TITLES = { accounts: '账号池', models: '模型', usage: '用量', packages: '积分构成', config: '配置', connect: '客户端接入', events: '请求事件', logs: '运行日志' };
 function go(v) {
   navSet(false);
   view = v;
@@ -177,6 +177,7 @@ function go(v) {
   if (v === 'usage') loadUsage(true);
   if (v === 'packages') loadPackages();
   if (v === 'config') loadConfig();
+  if (v === 'connect') loadConnect();
   if (v === 'events') loadEvents();
   if (v === 'logs') loadLogs();
 }
@@ -3749,5 +3750,92 @@ function elapsedNote(ms) { return '（用时 ' + Math.max(1, Math.round(ms / 100
     if (!String(e.message).includes('密钥')) toast(e.message, 'err');
   });
 }
+
+
+/* ── 客户端接入 ─────────────────────────────────────────────────────── */
+// 三块片段只依赖三个输入（网关地址 / 密钥 / 模型），改输入即重渲染；不落盘、不发请求，
+// 避免把「给别人配客户端」这件事变成一次配置写入。
+function connectSnippets(base, key, model) {
+  const b = String(base || '').replace(/\/+$/, '');
+  const k = String(key || '');
+  const m = String(model || '');
+  return [
+    {
+      id: 'curl', title: 'curl（OpenAI 兼容）',
+      note: '最快验证通路；-N 关掉缓冲才能逐块看到流式输出。',
+      code: `curl -N ${b}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${m}","stream":true,"messages":[{"role":"user","content":"只回复两个字：收到"}]}'`,
+    },
+    {
+      id: 'py', title: 'OpenAI Python SDK',
+      note: 'base_url 填到 /v1 为止；模型名带 cn:/intl: 前缀（前缀决定走哪个 realm）。',
+      code: `from openai import OpenAI\n\nclient = OpenAI(base_url="${b}/v1", api_key="${k}")\nresp = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "只回复两个字：收到"}],\n)\nprint(resp.choices[0].message.content)`,
+    },
+    {
+      id: 'node', title: 'OpenAI Node SDK',
+      note: '',
+      code: `import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "${b}/v1", apiKey: "${k}" });\nconst resp = await client.chat.completions.create({\n  model: "${m}",\n  messages: [{ role: "user", content: "只回复两个字：收到" }],\n});\nconsole.log(resp.choices[0].message.content);`,
+    },
+    {
+      id: 'claude', title: 'Claude Code（Anthropic 兼容）',
+      note: '必须用 ANTHROPIC_AUTH_TOKEN（走 Authorization: Bearer）；用 ANTHROPIC_API_KEY 会发 x-api-key，网关不认。',
+      code: `export ANTHROPIC_BASE_URL="${b}"\nexport ANTHROPIC_AUTH_TOKEN="${k}"\nexport ANTHROPIC_MODEL="${m}"\nclaude`,
+    },
+    {
+      id: 'codex', title: 'Codex CLI（config.toml）',
+      note: 'wire_api = "chat" 走 /v1/chat/completions；密钥放环境变量，不写进文件。',
+      code: `model = "${m}"\nmodel_provider = "tw2a"\n\n[model_providers.tw2a]\nname = "traework2api"\nbase_url = "${b}/v1"\nenv_key = "TW2A_API_KEY"\nwire_api = "chat"\n\n# 然后： export TW2A_API_KEY="${k}"`,
+    },
+    {
+      id: 'other', title: '其它 OpenAI 兼容客户端（Cursor / 第三方 App）',
+      note: '这类客户端通常只要 base_url 与 key 两项。',
+      code: `Base URL : ${b}/v1\nAPI Key  : ${k}\nModel    : ${m}`,
+    },
+  ];
+}
+
+function escapeAttr(raw) {
+  return String(raw).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function renderConnect() {
+  const base = $('cnBase').value.trim();
+  const key = $('cnKey').value.trim();
+  const model = $('cnModel').value.trim();
+  const box = $('cnSnippets');
+  if (!box) return;
+  box.innerHTML = connectSnippets(base, key, model).map(s => `
+    <div class="box cn-item">
+      <header><h3>${escapeAttr(s.title)}</h3><span class="grow"></span>
+        ${s.note ? `<span class="note">${escapeAttr(s.note)}</span>` : ''}
+        <button class="xs ghost" data-copy="${s.id}">复制</button></header>
+      <div class="pad"><pre id="cnCode-${s.id}">${escapeAttr(s.code)}</pre></div>
+    </div>`).join('');
+}
+
+// loadConnect 只读一次配置（cfgLoaded），之后所有渲染都在本地完成。
+function loadConnect() {
+  if (!cfgLoaded) { api('config').then(d => { cfgLoaded = d.config; loadConnect(); }).catch(() => {}); return; }
+  if (!$('cnBase').value) $('cnBase').value = location.origin;
+  if (!$('cnKey').value) $('cnKey').value = cfgLoaded.api_key || '';
+  if (!$('cnModel').value) $('cnModel').value = cfgLoaded.default_model || '';
+  renderConnect();
+}
+
+document.addEventListener('click', async ev => {
+  const btn = ev.target.closest('[data-copy]');
+  if (!btn) return;
+  const pre = document.getElementById('cnCode-' + btn.dataset.copy);
+  if (!pre) return;
+  const text = pre.textContent;
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta);
+    }
+    toast('已复制');
+  } catch (e) { toast('复制失败：' + e.message, 'err'); }
+});
 
 document.addEventListener('DOMContentLoaded', boot);

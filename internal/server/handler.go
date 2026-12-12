@@ -964,8 +964,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "read body: "+err.Error())
 		return
 	}
-	var peek chatRequest
-	_ = json.Unmarshal(body, &peek)
+	peek := peekChatRequest(body)
 	// SSE 一旦对客户端开口（首帧心跳的注释帧也算），错误就只能以协议内 error 帧收尾，
 	// 不能再回 JSON 错误体（见 ssecommit.go）。包在最外层：upstream 的注释帧/正文帧与
 	// handler 的错误体都经过同一份「是否已开口」记录。

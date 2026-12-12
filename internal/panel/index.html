@@ -786,6 +786,13 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 .uschart-body .bar-c { fill: var(--ok); }
 .cred .n .tot { color: var(--ink-3); font-size: 11px; }
 
+/* 客户端接入：片段用可复制的 <pre>，字宽等宽、横向溢出自己滚。 */
+.cn-item { margin-bottom: 14px; }
+.cn-item .pad { padding-top: 4px; }
+.cn-item pre { margin: 0; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--line-soft);
+  border-radius: 8px; font: 12.5px/1.65 var(--mono); overflow-x: auto; white-space: pre; }
+.cn-item .note { font-size: 12px; color: var(--ink-3); }
+
 </style>
 </head>
 <body>
@@ -811,6 +818,9 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
       <li><a href="#config" data-view="config">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.9M8 12.5v1.9M1.6 8h1.9M12.5 8h1.9M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></svg>
         配置</a></li>
+      <li><a href="#connect" data-view="connect">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4.2" y="2.6" width="7.6" height="10.8" rx="1.4"/><path d="M6.2 5.8h3.6M6.2 8h3.6M6.2 10.2h2.2"/></svg>
+        客户端接入</a></li>
       <li><a href="#events" data-view="events">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 3.2h11M2.5 6.4h7.5M2.5 9.6h9M2.5 12.8h5"/><circle cx="12.6" cy="6.4" r="1.5"/></svg>
         请求事件</a></li>
@@ -1406,6 +1416,26 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
     <!-- 日志 -->
     <!-- 请求事件（独立大屏）：多列并排看推理强度/缓存/执行器，点行展开上下文。
          与下方「运行日志」里的请求记录表是两个视角，共用 /panel/api/request_logs。 -->
+    <section class="view" id="view-connect" hidden>
+      <div class="box">
+        <header><h3>接入参数</h3><span class="grow"></span>
+          <span class="note">下面每条片段都按这三个值生成；只改输入框，不会改动网关配置</span></header>
+        <div class="pad">
+          <div class="grid3">
+            <label class="fld"><span class="lb">网关地址</span>
+              <input id="cnBase" autocomplete="off" placeholder="http://127.0.0.1:7864"></label>
+            <label class="fld"><span class="lb">API 密钥</span>
+              <input id="cnKey" autocomplete="off" placeholder="config.json 的 api_key"></label>
+            <label class="fld"><span class="lb">模型</span>
+              <input id="cnModel" autocomplete="off" placeholder="cn:Doubao-Seed-2.1-Turbo"></label>
+          </div>
+          <span class="hint">协议：OpenAI 兼容 <code>/v1/chat/completions</code>、<code>/v1/responses</code>；
+            Anthropic 兼容 <code>/v1/messages</code>（只认 <code>Authorization: Bearer</code>，不认 <code>x-api-key</code>）。</span>
+        </div>
+      </div>
+      <div id="cnSnippets"></div>
+    </section>
+
     <section class="view" id="view-events" hidden>
       <div class="box">
         <header class="events-header">
