@@ -502,8 +502,29 @@ const (
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   h.modelList(),
+		"data":   h.publicModels(),
 	})
+}
+
+// publicModels 对外 /v1/models 的视图：剔除上代（Legacy）条目。
+//
+// 判据来自 2026-12-12 现网实测：15 个上代条目里 9 个仍能出正文、6 个已被上游下架
+// （`solo 4001 param is invalid`，带 __dev 绕过 Max 后同样 4001）。这些名字本来就不在
+// 官方客户端的选择器里（见 client.go 的 LegacyWhy），对外宣告只会让客户端选到一个
+// 可能已经死掉的模型。
+//
+// 面板仍走 modelList() 拿全量（含 legacy 标记），页面上用「显示上代」开关自己决定看不看
+// —— 运维要比对时得看得见。
+func (h *Handler) publicModels() []map[string]any {
+	list := h.modelList()
+	out := make([]map[string]any, 0, len(list))
+	for _, m := range list {
+		if legacy, _ := m["legacy"].(bool); legacy {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // modelList 动态获取模型列表并包装成 OpenAI 格式；失败回退静态表。

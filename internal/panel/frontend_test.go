@@ -115,6 +115,12 @@ assert.ok(mdMatch(a, { realm: 'cn' }) && !mdMatch(b, { realm: 'cn' }));
 assert.ok(mdMatch(b, { realm: 'intl' }));
 // 通道筛选
 assert.ok(mdMatch(a, { fn: 'solo_work_lite' }) && !mdMatch(b, { fn: 'solo_work_lite' }));
+// 上代（legacy）默认隐藏，勾上「显示上代」才列出来
+const legacyModel = { id: 'cn:glm-5', name: 'GLM-5', legacy: true, legacy_reason: '客户端标记不可见' };
+assert.ok(!mdMatch(legacyModel, {}), '上代默认应被过滤');
+assert.ok(!mdMatch(legacyModel, { q: '', realm: '', fn: '', sort: 'default' }), '上代在空条件里也应被过滤');
+assert.ok(mdMatch(legacyModel, { legacy: true }), '勾上「显示上代」应出现');
+assert.ok(mdMatch(a, { legacy: false }) && mdMatch(a, { legacy: true }), '非上代条目不受开关影响');
 // 排序：上下文档 大→小；缺字段当 0 排最后，不冒充最大
 const byCtx = mdSortList([c, a, b], { sort: 'context' });
 assert.strictEqual(byCtx[0].id, 'cn:glm-5.2');

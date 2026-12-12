@@ -1474,7 +1474,7 @@ function switchLabel(cfg) {
    因为调一次筛选就打一次上游——/panel/api/models 是直连上游的实时查询，很贵。
    条件之间是 AND；每个条件为空即不参与判定。 */
 let mdAll = [];
-let mdFilter = { q: '', realm: '', fn: '', sort: 'default' };
+let mdFilter = { q: '', realm: '', fn: '', sort: 'default', legacy: false };
 // 通道（function）展示名：solo_work_lite = Work、solo_coder = Coder。
 const FN_LABEL = { solo_work_lite: 'Work', solo_coder: 'Coder' };
 function fnLabel(fn) { return FN_LABEL[fn] || fn || '—'; }
@@ -1494,6 +1494,9 @@ function mdMatch(m, f) {
   }
   if (f.realm && !String(m.id || '').startsWith(f.realm + ':')) return false;
   if (f.fn && m.function !== f.fn) return false;
+  // 上代（客户端选择器已隐藏，实测半数已被上游下架）默认不显示：它们对选模型只有噪声，
+  // 但运维核对时要看得见，所以留一个「显示上代」开关（f.legacy）。
+  if (m.legacy && !f.legacy) return false;
   return true;
 }
 // mdSortList 按当前排序条件返回新数组（不改动入参，保持上游原始顺序可回溯）。
@@ -1577,14 +1580,18 @@ function renderModels() {
   const filtered = list.length !== mdAll.length;
   // 限免是瞬时状态（促销一结束倍率就回原值），计数行也点一下，不用逐行找胶囊。
   const freeCount = mdAll.filter(m => m.free).length;
+  // 上代默认不显示：把藏起来的条数报出来，避免「明明有 39 个怎么只列 24 个」的疑问。
+  const hiddenLegacy = mdAll.filter(m => m.legacy).length;
   $('mdCount').textContent = !mdAll.length ? ''
     : (filtered ? '命中 ' + list.length + ' / ' + mdAll.length + ' 个模型'
-      : mdAll.length + ' 个模型') + (freeCount ? ' · ' + freeCount + ' 个限免' : '');
+      : mdAll.length + ' 个模型') + (freeCount ? ' · ' + freeCount + ' 个限免' : '') +
+      (hiddenLegacy && !mdFilter.legacy ? ' · ' + hiddenLegacy + ' 个上代已隐藏' : '');
   $('mdCount').className = filtered ? 'note src-off' : 'note';
 }
 function resetModelFilter() {
-  mdFilter = { q: '', realm: '', fn: '', sort: 'default' };
+  mdFilter = { q: '', realm: '', fn: '', sort: 'default', legacy: false };
   $('mdQ').value = ''; $('mdRealm').value = ''; $('mdFn').value = ''; $('mdSort').value = 'default';
+  $('mdLegacy').checked = false;
   renderModels();
 }
 async function loadModels() {
@@ -3600,6 +3607,11 @@ function elapsedNote(ms) { return '（用时 ' + Math.max(1, Math.round(ms / 100
     const el = $(id);
     if (!el) continue;
     el.onchange = () => { mdFilter[key] = el.value; renderModels(); };
+  }
+  // 上代（legacy）默认隐藏，「显示上代」勾上才出现——它们的 ID / 窗口仍由 Go 侧如实给出。
+  if ($('mdLegacy')) {
+    $('mdLegacy').checked = !!mdFilter.legacy;
+    $('mdLegacy').onchange = () => { mdFilter.legacy = $('mdLegacy').checked; renderModels(); };
   }
   $('mdReset').onclick = resetModelFilter;
 
