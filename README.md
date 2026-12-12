@@ -247,6 +247,36 @@ git tag "v$VERSION" && git push origin "v$VERSION"
 - 源码里 `appVersion` 默认 `dev`（本地 `go build` 与 Docker 镜像里都是 dev），只有 CI 发版会
   注入真实版本号；不要手改它。
 
+### 手工部署（`tools/deploy-release.sh`）
+
+不走 CI、直接把当前工作树发到目标服务器时用这条，别手工拼命令——**版本号是构建时注入的**
+（`-X main.appVersion=<版本串>`），手工 `go build` 少写这一项，面板左下角就是 `vdev`
+（面板显示的是 `'v' + version`，2026-12-12 真踩过）。
+
+```bash
+bash tools/deploy-release.sh                  # 算上海时间版本号 → 测试 → 交叉编译 → 打包 → 上传 → 组装镜像 → 上线 → 核对
+bash tools/deploy-release.sh --no-deploy      # 只编译打包，产物路径会打印
+bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
+```
+
+它依次做：① 算上海时间版本串（`2026.12.12.1513`，月日/时不补零、分两位，**不带 v**）；
+② `go test ./...`；③ `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath
+-ldflags "-s -w -X main.appVersion=<版本串>"`，并 grep 产物自证注入成功；④ 打包
+`traework2api-panel-v<版本>-linux-amd64.tar.gz`（`tw2api` + `config.example.json` + README）；
+⑤ scp 到目标的 releases 目录；⑥ 远端跑 `traework2api-build-runtime.sh` 组装镜像并同时打
+`<tag>` 与 `latest`（**不在目标机上编译**：小规格机器内存/IO 有限，编一次可能把整机拖进 IO 死锁）；⑦
+`docker compose up -d`；⑧ 探活 `/healthz`；⑨ 核对 `/panel/api/overview` 的 `version`
+**等于**版本串（`vdev` 那类问题的硬判据）；⑩ 发一条对话冒烟（模型随上游下架会变，失败只 WARN）。
+
+连接与路径都能用环境变量改：`DEPLOY_HOST` / `DEPLOY_USER` / `DEPLOY_IDENTITY` /
+`DEPLOY_REPO` / `DEPLOY_RELEASES` / `DEPLOY_BUILDER` / `DEPLOY_IMAGE` / `DEPLOY_PORT` /
+`DEPLOY_API_KEY`（给了才做版本核对与冒烟）/ `DEPLOY_SMOKE_MODEL`。身份文件可用
+`DEPLOY_IDENTITY` 指定（默认会探测 `~/.ssh/` 下的约定命名）。结束时打印**回滚一行命令**
+（`docker tag <镜像>:<上一版> <镜像>:latest && docker compose up -d`）。
+
+这个脚本只部署，不推 Git：要对外发版（CI 造 Release + 注入版本）仍旧是
+`git push origin main && git push origin v<版本>`。
+
 ## 运维
 
 ### 落盘健康度（`pool.async_state_save` / overview 的 `state_save_error`）
