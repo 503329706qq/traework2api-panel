@@ -401,6 +401,8 @@ func main() {
 		ConfigPath: *cfgPath,
 		// 出口回退摘要：每次 overview 现算（目录快照/图都是原子的，不持锁）。
 		Egress: h.EgressSummary,
+		// 余额/积分水位序列：只读内存 + 落盘文件，面板趋势卡走 GET /panel/api/balances。
+		Balances: balStore,
 		LoadConfig: func() (any, error) {
 			cfgMu.Lock()
 			defer cfgMu.Unlock()
