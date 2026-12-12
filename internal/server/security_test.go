@@ -22,6 +22,16 @@ func securedHandler(t *testing.T, apiKey string, blacklist ...string) *Handler {
 	})
 }
 
+func securedHandlerTrusted(t *testing.T, trusted []string, blacklist ...string) *Handler {
+	t.Helper()
+	return NewHandler(Config{
+		Pool:           testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999}),
+		Upstream:       upstream.New(),
+		IPBlacklist:    blacklist,
+		TrustedProxies: trusted,
+	})
+}
+
 func TestIPBlacklistBlocksBeforeAuth(t *testing.T) {
 	h := securedHandler(t, "k", "203.0.113.7", "198.51.100.0/24")
 	cases := []struct {
@@ -49,9 +59,10 @@ func TestIPBlacklistBlocksBeforeAuth(t *testing.T) {
 	}
 }
 
-// XFF 只在直连对端是回环/私网时才作数：公网对端写什么头都不能让它绕过黑名单，
-// 也不能让它冒充一个被拉黑的 IP。
-func TestIPBlacklistTrustsXFFOnlyFromPrivatePeer(t *testing.T) {
+// XFF 只在「可信来源」才作数：公网对端写什么头都不算；docker 那种私网网关
+// （172.17.0.1）在缺省配置下也不算——它自己不写 XFF，请求里出现的 XFF 全是客户端
+// 自己编的，信它等于把黑名单交给攻击者。
+func TestIPBlacklistTrustsXFFOnlyFromTrustedPeer(t *testing.T) {
 	h := securedHandler(t, "", "1.2.3.4")
 
 	// 公网对端 + 伪造 XFF(1.2.3.4)：不该命中（头是客户端自己写的）。
@@ -64,7 +75,7 @@ func TestIPBlacklistTrustsXFFOnlyFromPrivatePeer(t *testing.T) {
 		t.Fatalf("公网对端的 XFF 不该被采信（code=%d）", rec.Code)
 	}
 
-	// 回环对端（反代/容器桥接）+ XFF：该命中。
+	// 回环对端（本机反代）+ XFF：该命中。
 	req = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.RemoteAddr = "127.0.0.1:4444"
 	req.Header.Set("X-Forwarded-For", "1.2.3.4, 10.0.0.5")
@@ -72,6 +83,26 @@ func TestIPBlacklistTrustsXFFOnlyFromPrivatePeer(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("回环对端的 XFF 首段应被采信（code=%d）", rec.Code)
+	}
+
+	// docker 网桥对端（172.17.0.1，私网但不是回环、也不在 trusted_proxies）：不采信。
+	req = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.RemoteAddr = "172.17.0.1:4444"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusForbidden {
+		t.Fatal("未登记的可信代理不该采信 XFF（否则随便填个干净 IP 就能绕过黑名单）")
+	}
+
+	// 同一请求，把 172.17.0.1 登记成可信代理后就该采信并命中。
+	h2 := securedHandlerTrusted(t, []string{"172.17.0.1/32"}, "1.2.3.4")
+	req.RemoteAddr = "172.17.0.1:4444"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("登记为可信代理后应采信 XFF（code=%d）", rec.Code)
 	}
 }
 
@@ -88,11 +119,11 @@ func TestIPBlacklistHotSwap(t *testing.T) {
 	if got := req(); got == http.StatusForbidden {
 		t.Fatalf("初始不该拦: %d", got)
 	}
-	h.SetIPBlacklist([]string{"203.0.113.7"})
+	h.SetInboundPolicy([]string{"203.0.113.7"}, nil)
 	if got := req(); got != http.StatusForbidden {
 		t.Fatalf("热加后应拦: %d", got)
 	}
-	h.SetIPBlacklist(nil)
+	h.SetInboundPolicy(nil, nil)
 	if got := req(); got == http.StatusForbidden {
 		t.Fatalf("热清后应放行: %d", got)
 	}

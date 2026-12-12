@@ -116,43 +116,53 @@ func (b ipBlacklist) Blocks(addr string) bool {
 
 // clientIPForPolicy 取用于黑名单判定的客户端 IP。
 //
-// 只有**直连对端是回环/私网**时才信 X-Forwarded-For 首段（Caddy 反代、Docker 桥接
-// 都属这类；对端是公网时 XFF 是客户端自己写的，信它等于把黑名单交给攻击者）。
-func clientIPForPolicy(r *http.Request) string {
+// X-Forwarded-For 只在**可信来源**才采信：直连对端是回环，或对端落在
+// security.trusted_proxies 里（自己放的反代）。为什么不能见到私网就信：
+// docker 的 userland-proxy（缺省开）让所有外部请求的对端都变成 172.17.0.1——
+// 那是**代理本身**，而它并不写 XFF，于是请求里出现的 XFF 全是客户端自己编的。
+// 「私网就信」在这种部署下等于把黑名单交给攻击者（随便填个干净 IP 就绕过了）。
+func clientIPForPolicy(r *http.Request, trusted ipBlacklist) string {
 	peer := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		peer = host
 	}
+	trust := false
 	if p, err := netip.ParseAddr(peer); err == nil {
 		p = p.Unmap()
-		if p.IsLoopback() || p.IsPrivate() || p.IsLinkLocalUnicast() {
-			if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-				if i := strings.IndexByte(xff, ','); i >= 0 {
-					return strings.TrimSpace(xff[:i])
-				}
-				return xff
+		trust = p.IsLoopback() || trusted.Blocks(peer)
+	}
+	if trust {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if i := strings.IndexByte(xff, ','); i >= 0 {
+				return strings.TrimSpace(xff[:i])
 			}
+			return xff
 		}
 	}
 	return peer
 }
 
-// SetIPBlacklist 热替换黑名单：启动时 NewHandler 调一次，面板保存配置后再调一次。
-// 无法解析的条目跳过并留一行 WARN——写错了一条不该让整个网关起不来。
-func (h *Handler) SetIPBlacklist(entries []string) {
-	norm, bad := normalizeIPBlacklist(entries)
+// SetInboundPolicy 热替换入站策略（黑名单 + 可信代理）：启动时 NewHandler 调一次，
+// 面板保存配置后再调一次。无法解析的条目跳过并留一行 WARN——写错一条不该让网关起不来。
+func (h *Handler) SetInboundPolicy(blacklist, trusted []string) {
+	norm, bad := normalizeIPBlacklist(blacklist)
+	trust, badT := normalizeIPBlacklist(trusted)
 	h.ipBlockMu.Lock()
 	h.ipBlock = norm
+	h.trustedProxies = trust
 	h.ipBlockMu.Unlock()
 	if len(bad) > 0 {
 		log.Printf("WARN: [security] ip_blacklist 跳过 %d 条无法解析的条目：%v", len(bad), bad)
+	}
+	if len(badT) > 0 {
+		log.Printf("WARN: [security] trusted_proxies 跳过 %d 条无法解析的条目：%v", len(badT), badT)
 	}
 }
 
 // ipBlocked 报告入站请求是否命中黑名单。读侧只取一次快照，不持锁走判定。
 func (h *Handler) ipBlocked(r *http.Request) bool {
 	h.ipBlockMu.RLock()
-	list := h.ipBlock
+	list, trusted := h.ipBlock, h.trustedProxies
 	h.ipBlockMu.RUnlock()
-	return list.Blocks(clientIPForPolicy(r))
+	return list.Blocks(clientIPForPolicy(r, trusted))
 }

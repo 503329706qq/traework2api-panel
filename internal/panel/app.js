@@ -2671,13 +2671,14 @@ const CFG_MAP = {
   watchdog_file: ['watchdog', 'file'],
   // 入站安全（2026-12-12 搬自 workbuddy2api）：IP/CIDR 黑名单，命中即 403，热改生效。
   security_ip_blacklist: ['security', 'ip_blacklist'],
+  security_trusted_proxies: ['security', 'trusted_proxies'],
 };
 // ARRAY_FIELDS 逗号分隔提交成 JSON 数组（后端是 []int）；BOOL_FIELDS 用 select 的
 // "true"/"false" 提交成 JSON 布尔——直接把字符串塞进 json 会让后端 Unmarshal 失败。
 const ARRAY_FIELDS = ['checkin_hours', 'keepalive_hours'];
 // STRING_ARRAY_FIELDS 逗号分隔提交成 JSON 字符串数组（后端是 []string，如 IP 黑名单）。
 // 与 ARRAY_FIELDS 分开：那个走 Number()，把 1.2.3.4 转成 NaN 会静默清空整张名单。
-const STRING_ARRAY_FIELDS = ['security_ip_blacklist'];
+const STRING_ARRAY_FIELDS = ['security_ip_blacklist', 'security_trusted_proxies'];
 const BOOL_FIELDS = ['checkin_enabled', 'keepalive_enabled', 'balance_refresh_enabled', 'session_sticky_enabled',
   'host_discovery', 'queue_per_model', 'alerting_enabled', 'alerting_send_resolve', 'watchdog_enabled'];
 

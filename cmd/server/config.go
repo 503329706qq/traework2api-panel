@@ -97,6 +97,10 @@ type Config struct {
 	// 写的，信它等于把黑名单交给攻击者。热改生效，不需要重启。
 	Security struct {
 		IPBlacklist []string `json:"ip_blacklist"`
+		// TrustedProxies 可信反代 CIDR：只有回环与这些来源的 X-Forwarded-For 才采信。
+		// 缺省空 = 只信回环。docker 的 userland-proxy 会让所有请求的对端变成 172.17.0.1
+		// 而它自己不写 XFF ——「见到私网就信」等于把黑名单交给攻击者，所以这里必须是显式名单。
+		TrustedProxies []string `json:"trusted_proxies"`
 	} `json:"security"`
 	// KeyQuotaTotalDaily 百分比配额的**分母**：所有 key 合计的日请求总量。
 	//

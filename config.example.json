@@ -108,6 +108,7 @@
     "file": "data/watchdog.json"
   },
   "security": {
-    "ip_blacklist": []
+    "ip_blacklist": [],
+    "trusted_proxies": []
   }
 }

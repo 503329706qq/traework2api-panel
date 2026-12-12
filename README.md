@@ -287,8 +287,11 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
   `403 {"error":{"code":"ip_blocked"}}`，先于鉴权与请求日志——被拦的扫描流量不选号、不写台账。
   `/healthz` 与 `/panel/` 豁免：坏规则不能让探活失败触发重启，也不能把运维自己关在面板外
   （面板是唯一的在线恢复入口）。裸 IP 与 CIDR 混写，非法条目跳过并留一行 WARN。
-  直连对端是**回环/私网**时才信 `X-Forwarded-For` 首段（Caddy 反代、Docker 桥接都属这类）；
-  对端是公网时那个头是客户端自己写的，信它等于把黑名单交给攻击者。**热改生效，无需重启**。
+  `X-Forwarded-For` 只在**可信来源**才采信：回环，或 `security.trusted_proxies` 里登记的反代 CIDR
+  （缺省空 = 只信回环）。**不是「见到私网就信」**——docker 的 userland-proxy（缺省开）会让所有外部
+  请求的对端都变成 `172.17.0.1`，而它自己不写 XFF，于是请求里的 XFF 全是客户端自己编的。
+  **要让黑名单在这种部署下真正生效**，得关掉 userland-proxy（`/etc/docker/daemon.json` 里
+  `"userland-proxy": false`，重启 docker）或在前置反代上登记它的出口网段。**热改生效，无需重启**。
 - **CORS**：只给「本机页面」回 `Access-Control-*` —— `localhost` / `127.0.0.1` / `::1`，
   以及 `file://` / `app://` / `null`（Electron、文件页）。远端网页拿不到这些头，浏览器就读不到
   响应体。不引入 `Access-Control-Allow-Origin: *`：本网关只有一把管理员密钥，通配等于让任意网页
@@ -296,7 +299,7 @@ bash tools/deploy-release.sh --ver 2026.12.12.1600 --skip-tests --skip-smoke
   「本机文件页」和别人的沙箱 iframe。`/panel/` 是管理面、与网关同源，刻意不回 CORS。
 
 ```json
-"security": { "ip_blacklist": ["203.0.113.7", "198.51.100.0/24"] }
+"security": { "ip_blacklist": ["203.0.113.7", "198.51.100.0/24"], "trusted_proxies": [] }
 ```
 
 ### 池子告警与上游目录监控（`alerting` / `watchdog`）

@@ -34,8 +34,12 @@ type Config struct {
 	APIKey   string // 空 = 不鉴权
 	// IPBlacklist 入站 IP / CIDR 黑名单（config security.ip_blacklist）。
 	// 命中即在入口 403 ip_blocked，不选号、不写请求日志；/healthz 与 /panel/ 豁免
-	// ——坏规则不能让探活失败，也不能把运维自己关在面板外。热改由 SetIPBlacklist 生效。
-	IPBlacklist  []string
+	// ——坏规则不能让探活失败，也不能把运维自己关在面板外。热改由 SetInboundPolicy 生效。
+	IPBlacklist []string
+	// TrustedProxies 可信反代 CIDR（config security.trusted_proxies）：只有回环与这些
+	// 来源的 X-Forwarded-For 才采信。缺省空 = 只信回环（docker userland-proxy 下所有
+	// 外部请求的对端都是 172.17.0.1，而它不写 XFF，见 clientIPForPolicy 的注释）。
+	TrustedProxies []string
 	MaxRotate    int           // 单请求最多换号次数，默认 3
 	RefreshSkew  time.Duration // token 预刷新窗口，默认 24h
 	DefaultModel string        // 默认 glm-5.2
@@ -126,8 +130,9 @@ type Handler struct {
 	fallback fallbackState
 
 	// ipBlockMu 护 ipBlock：面板保存后热替换（整份前缀表），读路径每次请求都要过。
-	ipBlockMu sync.RWMutex
-	ipBlock   ipBlacklist
+	ipBlockMu      sync.RWMutex
+	ipBlock        ipBlacklist
+	trustedProxies ipBlacklist
 }
 
 // NewHandler 构建 handler。
@@ -142,7 +147,7 @@ func NewHandler(cfg Config) *Handler {
 		cfg.DefaultModel = upstream.DefaultConfigName
 	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux(), paidFree: map[string]bool{}, planDenied: map[string]time.Time{}}
-	h.SetIPBlacklist(cfg.IPBlacklist)
+	h.SetInboundPolicy(cfg.IPBlacklist, cfg.TrustedProxies)
 	if cfg.Billing != nil {
 		// 回查名额：够用又不至于把上游打满。0/负值退回缺省。
 		n := cfg.BillingMaxConcurrency

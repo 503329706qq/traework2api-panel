@@ -318,6 +318,7 @@ func main() {
 		StreamMaxAggregateBytes: cfg.StreamRecovery.MaxAggregateBytes,
 		QuotaTotal:              cfg.KeyQuotaTotalDaily,
 		IPBlacklist:             cfg.Security.IPBlacklist,
+		TrustedProxies:          cfg.Security.TrustedProxies,
 	})
 	// 出口回退（方案 E）：启动时编译一次图，非法配置直接退出（fail fast）。
 	// 缺省（enabled=false / edges 为空）完全关闭，行为与旧版逐位一致。
@@ -415,7 +416,7 @@ func main() {
 			// 来源记录开关是热项（每次请求现读）；归档段需重启，由 RestartFields 如实报出。
 			h.SetRequestClientInfo(next.Logging.RequestClientInfo)
 			// 入站黑名单是热项：替换整份前缀表，下一次请求即按新规则判。
-			h.SetIPBlacklist(next.Security.IPBlacklist)
+			h.SetInboundPolicy(next.Security.IPBlacklist, next.Security.TrustedProxies)
 			return RestartFields(bound, next), nil
 		},
 	})

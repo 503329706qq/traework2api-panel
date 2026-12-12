@@ -1238,8 +1238,13 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
               <code>/panel/</code> 豁免，坏规则不会让探活失败、也不会把你自己关在面板外。</div>
             <label class="fld" style="margin-top:8px"><span class="lb">IP / CIDR 黑名单</span>
               <input name="security_ip_blacklist" placeholder="1.2.3.4, 5.6.0.0/16">
-              <span class="hint">逗号分隔；裸 IP 与 CIDR 都认。留空 = 不拦。保存后立即生效（无需重启）。
-                只有直连对端是回环/私网时才信 <code>X-Forwarded-For</code> 首段——对端是公网时那个头是客户端自己写的。</span></label>
+              <span class="hint">逗号分隔；裸 IP 与 CIDR 都认。留空 = 不拦。保存后立即生效（无需重启）。</span></label>
+            <label class="fld"><span class="lb">可信反代 CIDR</span>
+              <input name="security_trusted_proxies" placeholder="172.17.0.1/32, 10.0.0.0/8">
+              <span class="hint">只有回环与这里登记的来源，其 <code>X-Forwarded-For</code> 首段才被采信。
+                留空 = 只信回环。⚠ docker 的 userland-proxy 会让所有外部请求的对端都变成 172.17.0.1，
+                而它自己不写 XFF——所以「见到私网就信」在这里等于把黑名单交给攻击者；要让黑名单真正生效，
+                得关掉 userland-proxy（/etc/docker/daemon.json 里 "userland-proxy": false）或在前置反代上登记它。</span></label>
           </div>
         </div>
 
