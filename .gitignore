@@ -42,3 +42,6 @@ reference_workbuddy2api/
 
 # 临时审查用 diff 产物（codex 只读沙箱读取用）
 _review/
+
+# 本机构建产物（go build 不带 -o 时会落在仓库根）
+*.exe
