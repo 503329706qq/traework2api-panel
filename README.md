@@ -375,7 +375,8 @@ curl ... -d '{"model":"cn:glm-5.2__max","messages":[...]}'
 
 | 字段 | 含义 |
 |---|---|
-| `context_length` | 默认档窗口（`__dev` 实际请求口径） |
+| `context_length` | **生效**口径：Max 默认开后，能开 1M 的模型报 1M（客户端按这个字段算截断点） |
+| `context_length_dev` | 默认档窗口（`__dev` 实际请求口径），只在能开 Max 的模型上出现 |
 | `context_length_max` | 上游**声明**的 Max 口径 |
 | `max_available` | `true` = 这个模型真能开 Max（有 `__max` 变体**且**窗口确实变大） |
 | `max_model` | 出站要用的变体名（形如 `glm-5.2__max`） |

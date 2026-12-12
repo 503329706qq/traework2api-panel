@@ -71,3 +71,45 @@ func TestPanelListKeepsLegacyButPublicModelsHideIt(t *testing.T) {
 		t.Errorf("/v1/models 少了正常模型 glm-5.2")
 	}
 }
+
+// TestPublicModelsReportEffectiveContext Max 默认开后，对外 context_length 必须是**生效**口径
+// （能开 1M 的报 1M），否则按该字段算截断点的客户端会把请求白白截到 200K；默认档另存
+// context_length_dev，面板仍拿 __dev 口径自己渲染。
+func TestPublicModelsReportEffectiveContext(t *testing.T) {
+	installCatalog(t, maxModel())
+	h := NewHandler(Config{Pool: testPoolWith(), Upstream: &upstream.Client{}})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
+	}
+	var resp struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	pub, ok := modelIDs(resp.Data)["cn:glm-5.2"]
+	if !ok {
+		t.Fatal("/v1/models 缺 cn:glm-5.2")
+	}
+	if got, _ := pub["context_length"].(float64); got != 1000000 {
+		t.Errorf("对外 context_length 应报生效口径 1000000，实际 %v", pub["context_length"])
+	}
+	if got, _ := pub["context_length_dev"].(float64); got != 116000 {
+		t.Errorf("默认档应留在 context_length_dev=116000，实际 %v", pub["context_length_dev"])
+	}
+	if got, _ := pub["context_length_max"].(float64); got != 1000000 {
+		t.Errorf("context_length_max 应保持 1000000，实际 %v", pub["context_length_max"])
+	}
+
+	// 面板视图保持 __dev 口径：模型页自己按 max_available 决定显示哪一档（tooltip 里写默认档）。
+	panel, ok := modelIDs(h.Models())["cn:glm-5.2"]
+	if !ok {
+		t.Fatal("面板视图缺 cn:glm-5.2")
+	}
+	if got := modelInt(panel["context_length"]); got != 116000 {
+		t.Errorf("面板 context_length 应保持 __dev 口径 116000，实际 %v", panel["context_length"])
+	}
+}

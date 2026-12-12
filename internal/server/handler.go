@@ -506,21 +506,36 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// publicModels 对外 /v1/models 的视图：剔除上代（Legacy）条目。
+// publicModels 对外 /v1/models 的视图，两条规则：
 //
-// 判据来自 2026-12-12 现网实测：15 个上代条目里 9 个仍能出正文、6 个已被上游下架
-// （`solo 4001 param is invalid`，带 __dev 绕过 Max 后同样 4001）。这些名字本来就不在
-// 官方客户端的选择器里（见 client.go 的 LegacyWhy），对外宣告只会让客户端选到一个
-// 可能已经死掉的模型。
+//  1. 剔除上代（Legacy）条目。判据来自 2026-12-12 现网实测：15 个上代条目里 9 个仍能出正文、
+//     6 个已被上游下架（`solo 4001 param is invalid`，带 __dev 绕过 Max 后同样 4001）。这些名字
+//     本来就不在官方客户端的选择器里（见 client.go 的 LegacyWhy），对外宣告只会让客户端选到一个
+//     可能已经死掉的模型。面板仍走 modelList() 拿全量（含 legacy 标记），页面上有「显示上代」开关。
 //
-// 面板仍走 modelList() 拿全量（含 legacy 标记），页面上用「显示上代」开关自己决定看不看
-// —— 运维要比对时得看得见。
+//  2. `context_length` 报**生效口径**。本仓自 2026-12-12 起 Max 上下文默认开，能开 1M 的模型
+//     实际吃的是 __max 档；若仍报 __dev 的 200K，客户端（Cursor / Claude Code 这类按该字段算
+//     截断点的）会以为上下文只有 200K，白白截短请求——这正是「接口返回的上下文参数不对」。
+//     默认档另存 `context_length_dev`，「这模型能不能开 1M」仍由 max_available / context_length_max
+//     如实播报。
 func (h *Handler) publicModels() []map[string]any {
 	list := h.modelList()
 	out := make([]map[string]any, 0, len(list))
 	for _, m := range list {
 		if legacy, _ := m["legacy"].(bool); legacy {
 			continue
+		}
+		if maxOn, _ := m["max_available"].(bool); maxOn {
+			// 上游给的是 int64，静态表是 int：两种都认。
+			if cm := modelInt(m["context_length_max"]); cm > 0 {
+				eff := make(map[string]any, len(m)+1)
+				for k, v := range m {
+					eff[k] = v
+				}
+				eff["context_length_dev"] = m["context_length"]
+				eff["context_length"] = cm
+				m = eff
+			}
 		}
 		out = append(out, m)
 	}
@@ -1901,4 +1916,21 @@ func writeOpenAIError(w http.ResponseWriter, status int, code, msg string) {
 			"code":    code,
 		},
 	})
+}
+
+// modelInt 把模型条目里的数值字段取成 int64：上游来的 int64 与静态表的 int 都认。
+func modelInt(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+	}
+	return 0
 }
