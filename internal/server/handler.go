@@ -589,19 +589,14 @@ func (h *Handler) modelList() []map[string]any {
 				entry["paid_only"] = true
 			}
 			out = append(out, entry)
-			// Max 档另列一条 <模型>-max：客户端直接选这个名字就能开大窗口，不必发
-			// max_context —— 那个字段在 /v1/responses 与 /v1/messages 的键白名单里会被
-			// 丢掉（选模型名在三个入站面上都生效）。
-			if mi.MaxAvailable() {
-				twin := make(map[string]any, len(entry)+1)
-				for k, v := range entry {
-					twin[k] = v
-				}
-				twin["id"] = realm + ":" + mi.ID + maxSuffix
-				twin["context_length"] = mi.ContextMax
-				twin["max"] = true
-				out = append(out, twin)
-			}
+			// 2026-12-12 起不再另列 <模型>-max：Max 上下文改成**默认开**（见 chatCompletions
+			// 里的强制打开），再列一条等价条目只会让客户端看到同一个模型的两份名字。
+			// 上游 __max 变体是同一个（孪生条目的 max_model 与基名条目完全一致），列出来
+			// 除了让人选错档位没有别的作用。
+			//
+			// 基名条目上的 max_available / max_model 照旧播报，客户端仍可据此判断窗口。
+			// 上游真名就以 -max 结尾的（qwen3.8-max / qwen4-max）不受影响：它们来自目录，
+			// 不是这里拼出来的孪生条目，会照常出现在列表里。
 		}
 		return out
 	}
@@ -994,6 +989,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if r := h.modelRealm(configName); r != "" {
 			realm = r
 		}
+	}
+
+	// Max 上下文**默认开**（2026-12-12 起的本仓策略）：客户端不再需要、也看不到
+	// /v1/models 里的 <模型>-max 条目，请求基名即按上游声明的 __max 变体 + Max 面发出。
+	//
+	// 只对「上游真给了更大窗口」的模型生效：modelMaxVariant 只登记 MaxAvailable 的条目
+	// （有 __max 名且窗口确实变大）。没有更大窗口的模型如实按默认档走，下面的分支会留
+	// 一行 WARN，不报错、不改名——与客户端手动开 Max 时同一套口径。
+	//
+	// 例外：客户端显式点名 `__dev`（默认档内部名）视为「我就要默认档」，不强制开。
+	explicitDev := strings.Contains(strings.ToLower(bareModel), "__dev")
+	if !maxOn && !explicitDev && h.modelMaxVariant(realm, configName) != "" {
+		maxOn = true
 	}
 
 	// 订阅专享模型 + 该地区全是 Free 号：入口就拒。

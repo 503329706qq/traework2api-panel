@@ -174,13 +174,17 @@ func TestMaxIgnoredWhenUpstreamHasNoMax(t *testing.T) {
 	}
 }
 
-// TestNoMaxFlagKeepsCurrentWireShape 不开 Max 时报文与改动前一致（零回归）。
-func TestNoMaxFlagKeepsCurrentWireShape(t *testing.T) {
+// TestMaxOnByDefault 2026-12-12 起 Max 上下文默认开：不传 max_context 也按 __max 变体 +
+// Max 面发出。这是「/v1/models 不再列 <模型>-max 条目」的配套——客户端只发基名同样拿到 1M 档。
+func TestMaxOnByDefault(t *testing.T) {
 	installCatalog(t, maxModel())
 	got := chatWith(t, Config{}, `{"model":"glm-5.2","messages":[{"role":"user","content":"hi"}]}`)
 
-	if got["model"] != "glm-5.2" || got["function"] != "solo_work_lite" {
-		t.Errorf("默认档报文变了: model=%v function=%v", got["model"], got["function"])
+	if got["model"] != "glm-5.2__max" || got["function"] != "chat_v3" {
+		t.Errorf("基名没默认开 Max: model=%v function=%v", got["model"], got["function"])
+	}
+	if got["config_name"] != "glm-5.2" {
+		t.Errorf("config_name 应是裸名（__max 只是变体名）: %v", got["config_name"])
 	}
 }
 
@@ -270,12 +274,14 @@ func TestMaxTwinModelNameTriggersMax(t *testing.T) {
 	}
 }
 
-// TestModelListPublishesMaxTwin Max 档要单独列一条 <模型>-max，窗口报 max 档；
-// 没有更大窗口的模型不出现这种条目——客户端选了也不增长，列出来就是骗人。
-func TestModelListPublishesMaxTwin(t *testing.T) {
+// TestModelListHidesMaxTwin Max 上下文默认开后，/v1/models 不再另列 <模型>-max：
+// 孪生条目与基名指向同一个上游 __max 变体，列出来只会让客户端看到两份同一个模型。
+func TestModelListHidesMaxTwin(t *testing.T) {
 	noMax := upstream.ModelInfo{ID: "glm-5.2-nomax", Name: "GLM-5.2", Function: "solo_work_lite",
 		ContextWindow: 116000}
-	installCatalog(t, maxModel(), noMax)
+	qwen := upstream.ModelInfo{ID: "qwen3.8-max", Name: "Qwen3.8-Max", Function: "solo_work_lite",
+		ContextWindow: 200000, ContextMax: 1000000, MaxModelName: "qwen3.8-max__max"}
+	installCatalog(t, maxModel(), noMax, qwen)
 	h := NewHandler(Config{Pool: testPoolWith(), Upstream: &upstream.Client{}})
 
 	byID := map[string]map[string]any{}
@@ -286,15 +292,16 @@ func TestModelListPublishesMaxTwin(t *testing.T) {
 	if got := byID["cn:glm-5.2"]["context_length"]; got != int64(116000) {
 		t.Errorf("原条目窗口被改了: %v", got)
 	}
-	twin, ok := byID["cn:glm-5.2-max"]
-	if !ok {
-		t.Fatalf("Max 档没单独列出（/v1/models 共 %d 条，没有 cn:glm-5.2-max）", len(byID))
+	if _, ok := byID["cn:glm-5.2-max"]; ok {
+		t.Errorf("不该再有 cn:glm-5.2-max 条目（/v1/models 共 %d 条，同一模型出现了两份名字）", len(byID))
 	}
-	if twin["context_length"] != int64(1000000) || twin["max"] != true {
-		t.Errorf("Max 条目不对：context_length=%v max=%v", twin["context_length"], twin["max"])
+	// 基名条目仍如实播报 Max 可用性与变体名，客户端据此知道窗口是 1M。
+	if byID["cn:glm-5.2"]["max_available"] != true || byID["cn:glm-5.2"]["max_model"] != "glm-5.2__max" {
+		t.Errorf("基名条目的 Max 元数据丢了: %v", byID["cn:glm-5.2"])
 	}
-	if _, ok := byID["cn:glm-5.2-nomax-max"]; ok {
-		t.Error("没有更大窗口的模型不该有 -max 条目")
+	// 上游真名就以 -max 结尾的模型不是孪生条目，必须留在列表里。
+	if _, ok := byID["cn:qwen3.8-max"]; !ok {
+		t.Error("真名 qwen3.8-max 被误删了")
 	}
 }
 
@@ -305,13 +312,17 @@ func TestModelNameEndingInMaxNotStripped(t *testing.T) {
 		ContextWindow: 200000, ContextMax: 1000000, MaxModelName: "qwen3.8-max__max"}
 	installCatalog(t, maxModel(), qwen)
 
-	// 裸名照原样发出，config_name 也是它自己。
+	// 真名不被剥：config_name 仍是它自己（2026-12-12 起 Max 默认开，所以 model 会带 __max
+	// 变体名——那是变体，不是「名字被剥成了 qwen3.8」）。
 	got := chatWith(t, Config{}, `{"model":"cn:qwen3.8-max","messages":[{"role":"user","content":"hi"}]}`)
-	if got["model"] != "qwen3.8-max" || got["config_name"] != "qwen3.8-max" {
-		t.Errorf("真名被剥了: model=%v config_name=%v", got["model"], got["config_name"])
+	if got["config_name"] != "qwen3.8-max" {
+		t.Errorf("真名被剥了: config_name=%v", got["config_name"])
+	}
+	if got["model"] != "qwen3.8-max__max" {
+		t.Errorf("默认开 Max 后应发 1M 变体: model=%v", got["model"])
 	}
 
-	// 真正的 Max 档（同名再挂一个后缀）仍然要剥一层并开 Max。
+	// 真正的 Max 档（同名再挂一个后缀）仍能识别成「基名 + Max」，与上面等价。
 	got = chatWith(t, Config{}, `{"model":"cn:qwen3.8-max-max","messages":[{"role":"user","content":"hi"}]}`)
 	if got["model"] != "qwen3.8-max__max" || got["config_name"] != "qwen3.8-max" {
 		t.Errorf("Max 档没开对: model=%v config_name=%v", got["model"], got["config_name"])
