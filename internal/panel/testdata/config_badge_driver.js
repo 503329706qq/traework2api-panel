@@ -18,7 +18,8 @@ const panelDir = process.argv[2] || __dirname;
 const { Document } = require(path.join(__dirname, 'minidom.js'));
 
 const html = fs.readFileSync(path.join(panelDir, 'index.html'), 'utf8');
-const m = /<form id="cfgForm">[\s\S]*?<\/form>/.exec(html);
+// form 上可能带 class（两栏布局），别把属性写死在正则里。
+const m = /<form id="cfgForm"[^>]*>[\s\S]*?<\/form>/.exec(html);
 if (!m) { console.error('index.html 里找不到 #cfgForm'); process.exit(2); }
 
 const doc = new Document();

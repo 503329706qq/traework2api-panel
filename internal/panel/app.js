@@ -698,10 +698,24 @@ function detailHTML(a) {
   if (a.checkin_last_rotate) ck.push('上次换指纹 ' + ago(a.checkin_last_rotate));
   if (ck.length) dev.push('<div class="det-note">签到：' + esc(ck.join(' · ')) + '</div>');
 
+  // 排查类操作放在详情行：主行只留日常动作（见 updateAccountRow 的 items）。
+  // 按钮带 data-a / data-u，accBody 上的委托监听照常处理，不必另接一套。
+  const uid = esc(String(a.uid));
+  const ops = [
+    ['refresh', '刷 token', '只给这个号换一张新 token（不动其它账号）'],
+    ['cred', '凭证', '看盘上这份凭证（脱敏）'],
+    ['diag', '诊断', '按需查看退避阶梯、模型冷却、签到三闸（只读）'],
+    ['rotate-device', '换指纹', '换一套签到/积分用的设备指纹；当前 ' + (a.device_id || '—') +
+      (a.device_seed ? '（已换过 ' + a.device_seed + ' 次）' : '')],
+  ];
+  const opsHtml = ops.map(o => '<button class="xs" data-a="' + o[0] + '" data-u="' + uid +
+    '" title="' + esc(o[2]) + '">' + o[1] + '</button>').join('');
+
   return '<div class="det-wrap">' +
     '<div class="det-sec"><div class="det-h">选号信号</div>' + sig.join('') + '</div>' +
     '<div class="det-sec"><div class="det-h">流量与健康</div>' + flow.join('') + '</div>' +
     '<div class="det-sec"><div class="det-h">额度与设备</div>' + dev.join('') + '</div>' +
+    '<div class="det-sec"><div class="det-h">账号操作</div><div class="det-acts">' + opsHtml + '</div></div>' +
     '</div>';
 }
 
@@ -906,14 +920,12 @@ function updateAccountRow(tr, a) {
     '成功 ' + (a.success_count || 0) + ' / 失败 ' + (a.err_total || 0) + ' · ' + ago(a.last_success) + '</div>');
 
   // 操作列：常用动作按清单同步；「移除」常驻尾部；权重输入框常驻，编辑中不覆盖 value。
+  // 主行只留「日常要按的」：签到 / 刷新 / 启停 / 暂停。
+  // 刷 token、凭证、诊断、换指纹是排查时才用的，挪进展开的详情行（detailHTML 的「账号操作」）——
+  // 十个按钮并排会把整张表撑到横向滚动，健康列被操作列盖住。
   const items = [
     { a: 'checkin', label: '签到', disabled: a.realm === 'intl', title: a.realm === 'intl' ? '国际版无签到' : '' },
     { a: 'balance', label: '刷新' },
-    { a: 'refresh', label: '刷 token', title: '只给这个号换一张新 token（不动其它账号）' },
-    { a: 'cred', label: '凭证', title: '看盘上这份凭证（脱敏）' },
-    { a: 'diag', label: '诊断', title: '按需查看退避阶梯、模型冷却、签到三闸（只读）' },
-    { a: 'rotate-device', label: '换指纹', title: '换一套签到/积分用的设备指纹；当前 ' + (a.device_id || '—') +
-        (a.device_seed ? '（已换过 ' + a.device_seed + ' 次）' : '') },
   ];
   if (a.cooling) items.push({ a: 'clear-cooldown', label: '解除冷却' });
   if (a.disabled) items.push({ a: 'enable', label: '启用' });
@@ -2939,6 +2951,55 @@ function markDurationFields() {
   }
 }
 
+
+/* ── 配置页分组导航 ───────────────────────────────────────────────────
+   配置有 12 个分组、68 个字段，一页滚到底很容易迷路。左侧列出分组名，
+   点哪段滚到哪段；滚动时高亮当前分组。纯前端，不改任何配置语义。 */
+let cfgNavBuilt = false;
+function buildCfgNav() {
+  const nav = $('cfgNav');
+  if (!nav || cfgNavBuilt) return;
+  const boxes = Array.from(document.querySelectorAll('#cfgForm .cfg-main > .box'));
+  if (!boxes.length) return;
+  cfgNavBuilt = true;
+  nav.innerHTML = '';
+  const links = [];
+  boxes.forEach((box, i) => {
+    const h3 = box.querySelector('header h3');
+    if (!h3) return;
+    let title = '';
+    for (const n of h3.childNodes) {
+      if (n.nodeType === 3 && n.textContent.trim()) { title = n.textContent.trim(); break; }
+    }
+    if (!title) title = (h3.textContent || '').trim();
+    if (!title) return;
+    if (!box.id) box.id = 'cfg-sec-' + i;
+    const a = document.createElement('a');
+    a.href = '#' + box.id;
+    a.textContent = title;
+    a.dataset.sec = box.id;
+    a.addEventListener('click', ev => {
+      ev.preventDefault();
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // 别把 hash 改成 #cfg-sec-N：面板的路由只认视图名。
+      history.replaceState(null, '', '#config');
+      mark(box.id);
+    });
+    nav.appendChild(a);
+    links.push({ a, box });
+  });
+  const mark = id => links.forEach(l => l.a.classList.toggle('on', l.box.id === id));
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(entries => {
+      const vis = entries.filter(e => e.isIntersecting)
+        .sort((x, y) => x.boundingClientRect.top - y.boundingClientRect.top);
+      if (vis.length) mark(vis[0].target.id);
+    }, { rootMargin: '-72px 0px -65% 0px', threshold: 0 });
+    links.forEach(l => io.observe(l.box));
+  }
+  if (links.length) mark(links[0].box.id);
+}
+
 async function loadConfig() {
   try {
     const d = await api('config');
@@ -2959,6 +3020,7 @@ async function loadConfig() {
     // 但字段集合是确定的（CFG_RESTART 对齐后端 RestartFields）；保存回执再校正一次。
     markConfigEffects(pendingRestart());
     renderPendingRestart();
+    buildCfgNav();
     $('cfgNote').textContent = '';
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
 }
@@ -3283,7 +3345,7 @@ function renderPackages(d) {
 
   $('pkNote').textContent = list.length + ' 个账号 · 实时查询上游';
 
-  // 逐包明细：每个账号一个表，包的**面额**列是重点
+  // 逐包明细：每个账号一个可折叠块，包的**面额**列是重点
   $('pkDetail').innerHTML = list.map(a => {
     if (a.error) return '';
     const groups = pkDetailGroups(a.packages || [], PK_DEFAULT_DETAIL_LIMIT);
@@ -3327,20 +3389,34 @@ function renderPackages(d) {
         ' · 剩余 ' + fmtUSD(usdRemain(a)) +
         (Number(a.limit_usd || 0) > 0 ? '（' + (usdRemain(a) / Number(a.limit_usd) * 100).toFixed(1) + '%）' : '')
       : '余额 ' + fmtTok(a.remain) + ' / 总额 ' + fmtTok(a.size);
-    return '<div class="box"><header><h3>' +
+    // 每个账号一个可折叠块：13 个号 × 逐包表会把页面撑到 7000px+，
+    // 而日常只看汇总行（余额/总额/包数），逐包明细是排查时才展开的。
+    // 展开状态记在 pkOpen 里，刷新重渲染后恢复（同 accOpen 的做法）。
+    const pkUid = String(a.uid || '');
+    return '<details class="box pk-acc" data-pk-uid="' + esc(pkUid) + '"' + (pkOpen.has(pkUid) ? ' open' : '') + '>' +
+      '<summary class="box-hd"><h3>' +
       esc(a.nickname || String(a.uid || '').slice(0, 8)) + ' · ' + esc(a.realm || '') +
       (isUSD(a) ? ' · 按量计费(美元)' : '') +
       '</h3><span class="grow"></span><span class="note">' + headAmount +
       ' · 可用 ' + (groups.visible.length + groups.rest.length) + ' 个包' +
       (groups.used.length ? ' / 已用完 ' + groups.used.length + ' 个' : '') +
       ' · 默认展示最早到期 ' + PK_DEFAULT_DETAIL_LIMIT + ' 条</span>' +
-      '</header><div class="tbl-wrap"><table class="acc"><thead><tr>' +
+      '</summary><div class="tbl-wrap"><table class="acc"><thead><tr>' +
       '<th class="mark" aria-hidden="true"></th><th>包名 / 来源</th>' +
       '<th class="num">面额</th><th class="num">剩余</th><th class="num">已用</th>' +
       '<th class="num">发放</th><th class="num">到期</th>' +
-      '</tr></thead><tbody>' + rows + restSummary + usedSummary + '</tbody></table></div></div>';
+      '</tr></thead><tbody>' + rows + restSummary + usedSummary + '</tbody></table></div></details>';
   }).join('');
 }
+
+/* pkOpen 记住哪些账号的逐包明细被展开（重渲染后恢复）。 */
+const pkOpen = new Set();
+document.addEventListener('toggle', ev => {
+  const d = ev.target && ev.target.closest ? ev.target.closest('details[data-pk-uid]') : null;
+  if (!d) return;
+  const u = d.dataset.pkUid;
+  if (d.open) pkOpen.add(u); else pkOpen.delete(u);
+}, true);
 
 async function loadPackages() {
   $('pkSummary').innerHTML = '<div class="empty">查询中…（逐账号向上游实时查询）</div>';
